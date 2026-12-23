@@ -1,0 +1,27 @@
+appId: com.getcraftfolio.app.e2e
+name: The back gesture protects typing, and pages close in order
+---
+- runFlow: { file: ../steps/sign-in.yaml, env: { PROJECTS: "3", PAID: "false", NEW: "false" } }
+- extendedWaitUntil: { visible: "Granny square blanket.*", timeout: 20000 }
+- tapOn: "Granny square blanket.*"
+- tapOn: "Edit project"
+- tapOn: "Title"
+- inputText: " two"
+- hideKeyboard
+- back
+- assertVisible: "Discard changes\\?"
+- takeScreenshot: leave-1-discard
+- tapOn: "(?i)Keep editing"
+- assertVisible: "Edit project"
+- tapOn: "Save"
+- extendedWaitUntil: { visible: "Granny square blanket two", timeout: 10000 }
+- tapOn: "Granny square blanket two, photo 1 of 3"
+- waitForAnimationToEnd
+- takeScreenshot: leave-2-photo
+- back
+- assertVisible: "Edit project"
+- back
+- assertVisible: "Journal.*"
+- tapOn: "Add project"
+- waitForAnimationToEnd
+- takeScreenshot: leave-3-limit

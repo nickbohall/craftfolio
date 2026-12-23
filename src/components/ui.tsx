@@ -1,10 +1,11 @@
 import React from 'react';
 import {
-  ActivityIndicator, Image, ImageSourcePropType, KeyboardAvoidingView, Modal, Pressable, ScrollView,
+  ActivityIndicator, Image, ImageSourcePropType, Modal, Pressable, ScrollView,
   StyleProp, StyleSheet, Text, TextInput, TextInputProps, TextStyle, TouchableOpacity, View, ViewStyle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { KeyboardSpace } from './KeyboardSpace';
 import { Colors } from '../constants/colors';
 import { Fonts, GUTTER, Radius, Space, Typography } from '../constants/typography';
 import { useReducedMotion } from '../hooks/useReducedMotion';
@@ -234,7 +235,7 @@ export function Sheet({ visible, title, onClose, children, scroll = true }: { vi
   const reduced = useReducedMotion();
   return (
     <Modal visible={visible} animationType={reduced ? 'fade' : 'slide'} transparent onRequestClose={onClose}>
-      <KeyboardAvoidingView style={styles.sheetWrap} behavior="padding">
+      <KeyboardSpace style={styles.sheetWrap}>
         <Pressable style={styles.sheetBackdrop} onPress={onClose} accessibilityLabel="Close" />
         <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
           <View style={styles.sheetHeader}>
@@ -243,7 +244,7 @@ export function Sheet({ visible, title, onClose, children, scroll = true }: { vi
           </View>
           {scroll ? <ScrollView keyboardShouldPersistTaps="handled" style={styles.sheetScroll}>{children}</ScrollView> : children}
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardSpace>
     </Modal>
   );
 }

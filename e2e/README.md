@@ -18,5 +18,20 @@ Nothing here can reach the live project: `.env` is ignored and non-local request
   `window.__storeUpdate()` sends the store's "purchase changed" event.
 - Run two copies side by side with `E2E_PORT` and `E2E_DIST`.
 
-Not covered: real camera, real App Store purchases, Apple and Google sign-in, keyboards, haptics,
-and native layout differences. Those need a phone.
+## On a virtual Android phone
+
+The same app and local backend, but the real Android build, keyboard, photo picker and layout.
+
+    npm run phone:build              # build the test app on this PC (add -- --clean after changing app.json or native packages)
+    npm run phone                    # start the phone, install, play every flow in e2e/android/flows
+    npm run phone -- project         # only flows with "project" in the name
+    npm run phone -- --show          # open the phone in a window, if it isn't running yet
+
+- Screenshots go to `e2e/shots/android`. The run also fails if the app crashed.
+- The test app is `com.getcraftfolio.app.e2e`, so it never replaces the Google Play version.
+- Tools live in `G:\programming\tools` (`android-sdk`, `jdk17`, `maestro`); `env.mjs` points at them.
+  For hand-typed commands, run `. /g/programming/tools/android-env.sh` first.
+- Setting up again: install the SDK packages, then create a `pixel_8` virtual phone named `craftfolio`
+  from `system-images;android-36;google_apis_playstore;x86_64`.
+
+Still needs a real phone or store account: the real camera, purchases, Apple and Google sign-in, haptics, iPhone layout.

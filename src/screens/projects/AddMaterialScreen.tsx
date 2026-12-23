@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
@@ -14,6 +14,7 @@ import { UseMaterial, UsedAmount } from '../../components/materials/UseMaterial'
 import { NUMBER_ERROR, blankForm, buildMaterial, formFields, formFromRecord, stockBeforeUse, usedText, withScan, withType } from '../../components/materials/form';
 import type { FieldKey, FormErrors, MaterialForm, MaterialRecord } from '../../components/materials/form';
 import { readLabel, takeLabelPhoto } from '../../components/materials/scanLabel';
+import { KeyboardSpace } from '../../components/KeyboardSpace';
 import { Colors } from '../../constants/colors';
 import { Fonts, GUTTER, Radius, Space, Typography } from '../../constants/typography';
 import { useAuth } from '../../hooks/useAuth';
@@ -350,7 +351,7 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
   const titleBelow = !editing && !toStash && width < 350 * fontScale;
 
   return (
-    <KeyboardAvoidingView style={styles.container} behavior="padding">
+    <KeyboardSpace style={styles.container}>
       <NavBar
         title={titleBelow ? undefined : title}
         left={<NavAction label={bulkSaved && !dirty ? 'Done' : 'Cancel'} onPress={() => navigation.goBack()} />}
@@ -470,7 +471,7 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
         {MATERIAL_TYPES.map((t) => <OptionRow key={t.value} label={t.label} selected={t === type} onPress={() => chooseType(t.value)} />)}
       </Sheet>
       <MaterialPicker visible={picking} userId={user?.id} onClose={() => setPicking(false)} onPick={pick} />
-    </KeyboardAvoidingView>
+    </KeyboardSpace>
   );
 }
 

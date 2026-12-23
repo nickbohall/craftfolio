@@ -1,0 +1,42 @@
+appId: com.getcraftfolio.app.e2e
+name: Use yarn from the stash and see the count go down
+---
+- runFlow: { file: ../steps/sign-in.yaml, env: { PROJECTS: "0", PAID: "false", NEW: "false" } }
+- extendedWaitUntil: { visible: "What have you made?", timeout: 20000 }
+- tapOn: "Stash.*"
+- tapOn: "Add to stash"
+- tapOn: "Yarn"
+- tapOn: "Brand"
+- inputText: "Malabrigo"
+- takeScreenshot: stash-1-fields
+- hideKeyboard
+- scrollUntilVisible: { element: "How much do you have?", centerElement: true }
+- tapOn: "How much do you have?"
+- inputText: "5"
+- takeScreenshot: stash-2-amount-keyboard
+- hideKeyboard
+- scrollUntilVisible: { element: "Add several colors" }
+- tapOn: { text: "Add to stash", index: 1 }
+- extendedWaitUntil: { visible: ".*Malabrigo.*5 skeins.*", timeout: 10000 }
+- takeScreenshot: stash-3-list
+- tapOn: "Journal.*"
+- tapOn: ".*(Add|Start) your first project"
+- tapOn: "No photos yet"
+- tapOn: "Title"
+- inputText: "Warm hat"
+- hideKeyboard
+- scrollUntilVisible: { element: "Save project" }
+- tapOn: "Save project"
+- tapOn: "Add what you used"
+- tapOn: "Choose one I’ve saved"
+- tapOn: ".*Malabrigo.*"
+- tapOn: "How much did you use?"
+- inputText: "2"
+- takeScreenshot: stash-4-use-keyboard
+- tapOn: "Add to project"
+- extendedWaitUntil: { visible: "What you used", timeout: 10000 }
+- takeScreenshot: stash-5-used
+- runScript:
+    file: ../steps/sql.js
+    env:
+      SQL: "select quantity_in_stash = 3 as ok from materials where user_id = '${output.user.id}'"

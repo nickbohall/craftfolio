@@ -31,6 +31,10 @@ const scans: { userId?: string; at: number }[] = [];
 const recoveries: string[] = [];
 const recoveryCodes = new Map<string, string>(); // email -> the code the reset email would carry
 
+// Android can't draw SVG, so phone runs use JPEG copies made by e2e/android/photos.mjs.
+const PHOTO_DIR = process.env.E2E_PHOTOS;
+const photo = (n: number) => PHOTO_DIR ? readFileSync(join(PHOTO_DIR, `${n % PHOTO_COUNT}.jpg`)) : Buffer.from(photoSvg(n));
+
 const lit = (v: string) => `'${v.replace(/'/g, "''")}'`;
 const ident = (v: string) => {
   if (!/^[a-z_][a-z0-9_]*$/i.test(v)) throw new Error(`bad identifier: ${v}`);
@@ -371,7 +375,7 @@ async function seedDemo(userId: string, count: number) {
     const shots = i % 3 === 0 ? 3 : 1;
     for (let s = 0; s < shots; s++) {
       const name = `${userId}/seed-${i}-${s}.jpg`;
-      files.set(`project-photos/${name}`, Buffer.from(photoSvg(i + s)));
+      files.set(`project-photos/${name}`, photo(i + s));
       await asAdmin(`insert into storage.objects (bucket_id, name, owner) values ('project-photos', ${lit(name)}, ${lit(userId)})`);
       await asAdmin(`insert into project_photos (project_id, storage_url, is_cover, sort_order) values (${lit(p.id)}, ${lit(`${BASE}/storage/v1/object/public/project-photos/${name}`)}, ${s === 0}, ${s})`);
     }
@@ -453,7 +457,7 @@ async function main() {
         const r = await fn(new Request(url, { method: req.method, headers, body: req.method === 'GET' ? undefined : raw }));
         return send({ status: r.status, raw: Buffer.from(await r.arrayBuffer()), type: r.headers.get('content-type') ?? undefined });
       }
-      if (p.startsWith('/test/photos/')) return send({ status: 200, raw: photoSvg(Number(p.split('/').pop()) % PHOTO_COUNT), type: 'image/svg+xml' });
+      if (p.startsWith('/test/photos/')) return send({ status: 200, raw: photo(Number(p.split('/').pop()) % PHOTO_COUNT), type: PHOTO_DIR ? 'image/jpeg' : 'image/svg+xml' });
       if (p.startsWith('/test/')) return send(await handleTest(p.slice(6), url, body));
       let file = join(DIST, decodeURIComponent(p));
       if (!file.startsWith(DIST) || !existsSync(file) || statSync(file).isDirectory()) file = join(DIST, 'index.html');
