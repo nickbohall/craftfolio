@@ -1,848 +1,132 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import {
-  View,
-  Alert,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  ScrollView,
-  StyleSheet,
-  ActivityIndicator,
-  Modal,
-  FlatList,
-  Platform,
-  Switch,
-  KeyboardAvoidingView,
-} from 'react-native';
-import DateTimePicker from '@react-native-community/datetimepicker';
-import { Colors } from '../../constants/colors';
-import { supabase, uploadProjectPhoto } from '../../lib/supabase';
-import { useAuth } from '../../hooks/useAuth';
-import { getMaterialDisplayName } from '../../lib/materialUtils';
-import { getMaterialBadgeColors } from '../../lib/materialColors';
-import { validateProjectDetails } from '../../lib/validation';
+import React, { useCallback, useRef, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import * as Crypto from 'expo-crypto';
+import { CommonActions, useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useUnsavedChanges } from '../../hooks/useUnsavedChanges';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { EMPTY_PROJECT, ProjectForm, type ProjectRow } from '../../components/project/ProjectForm';
+import { removePhotoFiles } from '../../components/project/photoFiles';
+import { Button, EmptyState, NavAction, NavBar, Tag } from '../../components/ui';
+import { Colors } from '../../constants/colors';
+import { GUTTER, Space, Typography } from '../../constants/typography';
+import { useAuth } from '../../hooks/useAuth';
+import { getMaterialBadgeColors } from '../../lib/materialColors';
+import { getMaterialDisplayName } from '../../lib/materialUtils';
+import { supabase, uploadProjectPhoto } from '../../lib/supabase';
+
+const mascotHappy = require('../../../assets/images/mascot-happy.png');
 
 type RootStackParamList = {
   Tabs: undefined;
   AddPhotos: undefined;
   AddDetails: { photos: string[] };
   AddMaterial: { projectId: string };
-  Upgrade: undefined;
 };
-
-type CraftType = { id: string; name: string };
 type SavedMaterial = { id: string; brand: string | null; name: string | null; material_type: string | null };
-
 type Props = NativeStackScreenProps<RootStackParamList, 'AddDetails'>;
 
 export default function AddDetailsScreen({ route, navigation }: Props) {
   const { photos } = route.params;
   const { user } = useAuth();
+  const [saved, setSaved] = useState(false);
+  // Chosen here so an attempt that half worked can always be found and undone.
+  const [projectId] = useState(() => Crypto.randomUUID());
+  const leftover = useRef(false);
 
-  const STATUS_OPTIONS = [
-    { value: 'not_started', label: 'Not Started' },
-    { value: 'in_progress', label: 'In Progress' },
-    { value: 'completed', label: 'Completed' },
-    { value: 'abandoned', label: 'Abandoned' },
-  ] as const;
+  async function deleteAttempt() {
+    const { error } = await supabase.from('projects').delete().eq('id', projectId);
+    leftover.current = !!error;
+    return !error;
+  }
 
-  const [title, setTitle] = useState('');
-  const [status, setStatus] = useState('in_progress');
-  const [craftTypes, setCraftTypes] = useState<CraftType[]>([]);
-  const [craftTypesLoading, setCraftTypesLoading] = useState(true);
-  const [selectedCraftType, setSelectedCraftType] = useState<CraftType | null>(null);
-  const [pickerVisible, setPickerVisible] = useState(false);
-  const [customCraftName, setCustomCraftName] = useState('');
-  const [dateStarted, setDateStarted] = useState<Date | null>(null);
-  const [showDateStartedPicker, setShowDateStartedPicker] = useState(false);
-  const [dateCompleted, setDateCompleted] = useState<Date | null>(null);
-  const [showDatePicker, setShowDatePicker] = useState(false);
-  const [hoursLogged, setHoursLogged] = useState('');
-  const [madeFor, setMadeFor] = useState('');
-  const [isShareable, setIsShareable] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  async function save(row: ProjectRow): Promise<string | null> {
+    const offline = 'Everything you typed is still here. Check your connection and try again.';
+    if (!user) return 'You’re signed out. Sign in and try again.';
+    if (leftover.current && !(await deleteAttempt())) return offline;
 
-  // Post-save state
-  const [savedProjectId, setSavedProjectId] = useState<string | null>(null);
+    const uploads = await Promise.allSettled(photos.map((uri) => uploadProjectPhoto(uri, user.id)));
+    const urls = uploads.flatMap((u) => (u.status === 'fulfilled' ? [u.value] : []));
+    if (urls.length < photos.length) {
+      await removePhotoFiles(urls);
+      return 'Some photos didn’t upload. Photos must be under 10 MB. Check your connection and try again.';
+    }
+
+    let { error } = await supabase.from('projects').insert({ id: projectId, user_id: user.id, ...row });
+    if (!error && urls.length) {
+      ({ error } = await supabase.from('project_photos').insert(
+        urls.map((url, i) => ({ project_id: projectId, storage_url: url, is_cover: i === 0, sort_order: i })),
+      ));
+    }
+    if (error) {
+      await deleteAttempt();
+      await removePhotoFiles(urls);
+      return offline;
+    }
+    return null;
+  }
+
+  function handleSaved() {
+    // Drop the photos step, so going back can't lead to saving the same project twice.
+    navigation.dispatch((state) => {
+      const routes = state.routes.filter((r) => r.name !== 'AddPhotos');
+      return CommonActions.reset({ ...state, routes, index: routes.length - 1 });
+    });
+    setSaved(true);
+  }
+
+  if (saved) return <AddMaterialsStep projectId={projectId} navigation={navigation} />;
+  return <ProjectForm screenTitle="Project details" initial={EMPTY_PROJECT} onSave={save} onSaved={handleSaved} submitLabel="Save project" />;
+}
+
+function AddMaterialsStep({ projectId, navigation }: { projectId: string; navigation: Props['navigation'] }) {
+  const insets = useSafeAreaInsets();
   const [materials, setMaterials] = useState<SavedMaterial[]>([]);
 
-  const isDirty = !savedProjectId && (title.trim().length > 0 || madeFor.trim().length > 0 || !!selectedCraftType || !!dateStarted || !!dateCompleted || hoursLogged.trim().length > 0);
-  const allowNavigation = useUnsavedChanges(isDirty);
-
-  useEffect(() => {
-    async function fetchCraftTypes() {
-      const { data, error } = await supabase
-        .from('craft_types')
-        .select('id, name')
-        .order('name');
-
-      if (error) {
-        setError('Failed to load craft types');
-      } else {
-        setCraftTypes((data as CraftType[]) ?? []);
-      }
-      setCraftTypesLoading(false);
-    }
-    fetchCraftTypes();
-  }, []);
-
-  async function handleAddCustomCraftType() {
-    const trimmed = customCraftName.trim();
-    if (!trimmed) return;
-
-    // Check if it already exists (case-insensitive)
-    const existing = craftTypes.find((ct) => ct.name.toLowerCase() === trimmed.toLowerCase());
-    if (existing) {
-      setSelectedCraftType(existing);
-      setCustomCraftName('');
-      setPickerVisible(false);
-      return;
-    }
-
-    const { data, error: insertError } = await supabase
-      .from('craft_types')
-      .insert({ name: trimmed, is_custom: true })
-      .select('id, name')
-      .single();
-
-    if (data) {
-      setCraftTypes((prev) => [...prev, data as CraftType].sort((a, b) => a.name.localeCompare(b.name)));
-      setSelectedCraftType(data as CraftType);
-    } else if (insertError) {
-      Alert.alert('Could not add that craft', 'Check your connection and try again.');
-      return;
-    }
-    setCustomCraftName('');
-    setPickerVisible(false);
-  }
-
-  // Refresh materials list when returning from AddMaterialScreen
-  const fetchMaterials = useCallback(async () => {
-    if (!savedProjectId) return;
-
-    const { data } = await supabase
-      .from('project_materials')
-      .select('material_id')
-      .eq('project_id', savedProjectId);
-
-    if (!data || data.length === 0) {
-      setMaterials([]);
-      return;
-    }
-
-    const materialIds = (data as { material_id: string }[]).map((pm) => pm.material_id);
-    const { data: mats } = await supabase
-      .from('materials')
-      .select('id, brand, name, material_type')
-      .in('id', materialIds);
-
-    setMaterials((mats as SavedMaterial[]) ?? []);
-  }, [savedProjectId]);
-
-  useEffect(() => {
-    if (savedProjectId) {
-      const unsubscribe = navigation.addListener('focus', fetchMaterials);
-      return unsubscribe;
-    }
-  }, [savedProjectId, navigation, fetchMaterials]);
-
-  async function handleSaveProject() {
-    const titleError = validateProjectDetails(title);
-    if (titleError) {
-      setError(titleError);
-      return;
-    }
-    if (!user) {
-      setError('Not authenticated');
-      return;
-    }
-
-    allowNavigation();
-    setSaving(true);
-    setError(null);
-
-    const { data: project, error: projectError } = await supabase
-      .from('projects')
-      .insert({
-        user_id: user.id,
-        title: title.trim(),
-        status,
-        craft_type_id: selectedCraftType?.id ?? null,
-        date_started: dateStarted ? dateStarted.toISOString().split('T')[0] : null,
-        date_completed: dateCompleted ? dateCompleted.toISOString().split('T')[0] : null,
-        hours_logged: hoursLogged.trim() ? parseFloat(hoursLogged.trim()) : null,
-        made_for: madeFor.trim() || null,
-        is_shareable: isShareable,
-      })
-      .select('id')
-      .single();
-
-    if (projectError || !project) {
-      setError(projectError?.message ?? 'Failed to save project');
-      setSaving(false);
-      return;
-    }
-
-    if (photos.length > 0) {
-      let publicUrls: string[];
-      try {
-        publicUrls = await Promise.all(
-          photos.map((uri) => uploadProjectPhoto(uri, user.id))
-        );
-      } catch (uploadErr: any) {
-        // Undo the half-saved project so saving again doesn't create a duplicate.
-        await supabase.from('projects').delete().eq('id', project.id);
-        setError(uploadErr?.message ?? 'Failed to upload photos');
-        setSaving(false);
+  // Runs again when coming back from adding a material.
+  useFocusEffect(useCallback(() => {
+    (async () => {
+      const { data: links } = await supabase.from('project_materials').select('material_id').eq('project_id', projectId);
+      if (!links?.length) {
+        if (links) setMaterials([]);
         return;
       }
+      const { data } = await supabase.from('materials').select('id, brand, name, material_type').in('id', links.map((l) => l.material_id));
+      if (data) setMaterials(data);
+    })();
+  }, [projectId]));
 
-      const photoRows = publicUrls.map((url, index) => ({
-        project_id: project.id,
-        storage_url: url,
-        is_cover: index === 0,
-        sort_order: index,
-      }));
-
-      const { error: photosError } = await supabase
-        .from('project_photos')
-        .insert(photoRows);
-
-      if (photosError) {
-        await supabase.from('projects').delete().eq('id', project.id);
-        setError(photosError.message);
-        setSaving(false);
-        return;
-      }
-    }
-
-    console.log(`Project saved: ${project.id}`);
-    setSavedProjectId(project.id);
-    setSaving(false);
-  }
-
-  function formatDate(date: Date): string {
-    return date.toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
-  }
-
-  function materialDisplayName(m: SavedMaterial): string {
-    return getMaterialDisplayName(m);
-  }
-
-  // After project is saved, show materials section
-  if (savedProjectId) {
-    return (
-      <KeyboardAvoidingView
-        style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-      <View style={styles.headerBar}>
-        <View style={styles.headerButton} />
-        <Text style={styles.headerTitle}>Materials</Text>
-        <TouchableOpacity
-          style={styles.headerButton}
-          onPress={() => navigation.popToTop()}
-        >
-          <Text style={styles.headerDoneText}>Done</Text>
-        </TouchableOpacity>
-      </View>
-      <ScrollView
-        style={styles.container}
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text style={styles.subtitle}>Add the materials you used for this project.</Text>
-
-        {materials.length > 0 && (
-          <View style={styles.materialsList}>
+  const addMaterial = () => navigation.navigate('AddMaterial', { projectId });
+  return (
+    <View style={styles.container}>
+      <NavBar title="Materials" right={<NavAction label="Done" strong onPress={() => navigation.popToTop()} />} />
+      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + Space.xxl }]}>
+        {materials.length === 0 ? (
+          <EmptyState
+            image={mascotHappy} title="Project saved" text="Want to log the yarn, fabric or tools you used? You can also do it later."
+            action="Add material" onAction={addMaterial}
+          />
+        ) : (
+          <>
+            <Text style={styles.intro}>What you used for this project.</Text>
             {materials.map((m) => (
-              <View key={m.id} style={styles.materialRow}>
-                <View style={[styles.materialTypeBadge, { backgroundColor: getMaterialBadgeColors(m.material_type).bg }]}>
-                  <Text style={[styles.materialTypeBadgeText, { color: getMaterialBadgeColors(m.material_type).text }]}>
-                    {m.material_type ?? '?'}
-                  </Text>
-                </View>
-                <Text style={styles.materialName}>{materialDisplayName(m)}</Text>
+              <View key={m.id} style={styles.material}>
+                <Text style={styles.materialName}>{getMaterialDisplayName(m)}</Text>
+                {!!m.material_type && <Tag label={m.material_type} colors={getMaterialBadgeColors(m.material_type)} />}
               </View>
             ))}
-          </View>
+            <Button label="Add another" icon="add" kind="quiet" onPress={addMaterial} style={styles.add} />
+          </>
         )}
-
-        <TouchableOpacity
-          style={styles.addMaterialButton}
-          onPress={() => navigation.navigate('AddMaterial', { projectId: savedProjectId })}
-        >
-          <Text style={styles.addMaterialText}>+ Add Material</Text>
-        </TouchableOpacity>
-
       </ScrollView>
-      </KeyboardAvoidingView>
-    );
-  }
-
-  return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-    <View style={styles.headerBar}>
-      <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headerButton}>
-        <Text style={styles.headerCancelText}>Cancel</Text>
-      </TouchableOpacity>
-      <Text style={styles.headerTitle}>Project Details</Text>
-      <View style={styles.headerButton} />
     </View>
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.scrollContent}
-      keyboardShouldPersistTaps="handled"
-    >
-
-      {/* Title */}
-      <Text style={styles.label}>Title</Text>
-      <TextInput
-        style={styles.input}
-        value={title}
-        onChangeText={setTitle}
-        placeholder="What did you make?"
-        placeholderTextColor={Colors.textSecondary}
-      />
-
-      {/* Status */}
-      <Text style={styles.label}>Status</Text>
-      <View style={styles.statusRow}>
-        {STATUS_OPTIONS.map((opt) => (
-          <TouchableOpacity
-            key={opt.value}
-            style={[
-              styles.statusOption,
-              status === opt.value && styles.statusOptionActive,
-            ]}
-            onPress={() => setStatus(opt.value)}
-          >
-            <Text
-              style={[
-                styles.statusOptionText,
-                status === opt.value && styles.statusOptionTextActive,
-              ]}
-            >
-              {opt.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      {/* Craft Type */}
-      <Text style={styles.label}>Craft Type</Text>
-      {craftTypesLoading ? (
-        <ActivityIndicator color={Colors.primary} style={{ marginVertical: 12 }} />
-      ) : (
-        <TouchableOpacity
-          style={styles.pickerButton}
-          onPress={() => setPickerVisible(true)}
-        >
-          <Text
-            style={[
-              styles.pickerButtonText,
-              !selectedCraftType && styles.placeholderText,
-            ]}
-          >
-            {selectedCraftType?.name ?? 'Select a craft type'}
-          </Text>
-          <Text style={styles.chevron}>›</Text>
-        </TouchableOpacity>
-      )}
-
-      {/* Craft Type Modal */}
-      <Modal visible={pickerVisible} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Craft Type</Text>
-              <TouchableOpacity onPress={() => setPickerVisible(false)}>
-                <Text style={styles.modalDone}>Done</Text>
-              </TouchableOpacity>
-            </View>
-            <View style={styles.customCraftRow}>
-              <TextInput
-                style={styles.customCraftInput}
-                value={customCraftName}
-                maxLength={40}
-                onChangeText={setCustomCraftName}
-                placeholder="Other — type your own"
-                placeholderTextColor={Colors.textTertiary}
-                returnKeyType="done"
-                onSubmitEditing={handleAddCustomCraftType}
-              />
-              {customCraftName.trim().length > 0 && (
-                <TouchableOpacity
-                  style={styles.customCraftAddBtn}
-                  onPress={handleAddCustomCraftType}
-                >
-                  <Text style={styles.customCraftAddText}>Add</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-            <FlatList
-              data={craftTypes}
-              keyExtractor={(item) => item.id}
-              keyboardShouldPersistTaps="handled"
-              renderItem={({ item }) => (
-                <TouchableOpacity
-                  style={[
-                    styles.craftTypeRow,
-                    selectedCraftType?.id === item.id && styles.craftTypeRowSelected,
-                  ]}
-                  onPress={() => {
-                    setSelectedCraftType(item);
-                    setCustomCraftName('');
-                    setPickerVisible(false);
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.craftTypeName,
-                      selectedCraftType?.id === item.id && styles.craftTypeNameSelected,
-                    ]}
-                  >
-                    {item.name}
-                  </Text>
-                </TouchableOpacity>
-              )}
-            />
-          </View>
-        </View>
-      </Modal>
-
-      {/* Date Started */}
-      <Text style={styles.label}>Date Started (optional)</Text>
-      <TouchableOpacity
-        style={styles.pickerButton}
-        onPress={() => setShowDateStartedPicker(true)}
-      >
-        <Text
-          style={[
-            styles.pickerButtonText,
-            !dateStarted && styles.placeholderText,
-          ]}
-        >
-          {dateStarted ? formatDate(dateStarted) : 'Select a date'}
-        </Text>
-      </TouchableOpacity>
-
-      {showDateStartedPicker && (
-        <DateTimePicker
-          value={dateStarted ?? new Date()}
-          mode="date"
-          maximumDate={new Date()}
-          onChange={(event, selectedDate) => {
-            if (Platform.OS === 'android') {
-              setShowDateStartedPicker(false);
-            }
-            if (event.type === 'set' && selectedDate) {
-              setDateStarted(selectedDate);
-            }
-          }}
-        />
-      )}
-      {showDateStartedPicker && Platform.OS === 'ios' && (
-        <TouchableOpacity onPress={() => setShowDateStartedPicker(false)}>
-          <Text style={styles.modalDone}>Done</Text>
-        </TouchableOpacity>
-      )}
-
-      {/* Date Completed */}
-      <Text style={styles.label}>Date Completed (optional)</Text>
-      <TouchableOpacity
-        style={styles.pickerButton}
-        onPress={() => setShowDatePicker(true)}
-      >
-        <Text
-          style={[
-            styles.pickerButtonText,
-            !dateCompleted && styles.placeholderText,
-          ]}
-        >
-          {dateCompleted ? formatDate(dateCompleted) : 'Select a date'}
-        </Text>
-      </TouchableOpacity>
-
-      {showDatePicker && (
-        <DateTimePicker
-          value={dateCompleted ?? new Date()}
-          mode="date"
-          maximumDate={new Date()}
-          onChange={(event, selectedDate) => {
-            if (Platform.OS === 'android') {
-              setShowDatePicker(false);
-            }
-            if (event.type === 'set' && selectedDate) {
-              setDateCompleted(selectedDate);
-            }
-          }}
-        />
-      )}
-      {showDatePicker && Platform.OS === 'ios' && (
-        <TouchableOpacity onPress={() => setShowDatePicker(false)}>
-          <Text style={styles.modalDone}>Done</Text>
-        </TouchableOpacity>
-      )}
-
-      {/* Hours Logged */}
-      <Text style={styles.label}>Hours Logged (optional)</Text>
-      <TextInput
-        style={styles.input}
-        value={hoursLogged}
-        onChangeText={setHoursLogged}
-        placeholder="e.g. 4.5"
-        placeholderTextColor={Colors.textSecondary}
-        keyboardType="numeric"
-      />
-
-      {/* Made For */}
-      <Text style={styles.label}>Made For (optional)</Text>
-      <TextInput
-        style={styles.input}
-        value={madeFor}
-        onChangeText={setMadeFor}
-        placeholder="Who is this for?"
-        placeholderTextColor={Colors.textSecondary}
-      />
-
-      {/* Visibility Toggle */}
-      <Text style={styles.label}>Visibility</Text>
-      <View style={styles.shareRow}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.shareLabel}>{isShareable ? 'Public' : 'Private'}</Text>
-          <Text style={styles.shareHint}>
-            {isShareable ? 'Anyone with the link can see the photos, notes, materials and who it was made for' : 'Only you can see this'}
-          </Text>
-        </View>
-        <Switch
-          value={isShareable}
-          onValueChange={setIsShareable}
-          trackColor={{ false: Colors.border, true: Colors.primary }}
-          thumbColor={Colors.white}
-        />
-      </View>
-
-      {/* Error */}
-      {error && <Text style={styles.error}>{error}</Text>}
-
-      {/* Save Project */}
-      <TouchableOpacity
-        style={[styles.saveButton, saving && styles.saveButtonDisabled]}
-        disabled={saving}
-        onPress={handleSaveProject}
-      >
-        {saving ? (
-          <ActivityIndicator color={Colors.white} />
-        ) : (
-          <Text style={styles.saveText}>Save Project</Text>
-        )}
-      </TouchableOpacity>
-    </ScrollView>
-    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.background,
-  },
-  headerBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: 56,
-    paddingBottom: 12,
-  },
-  headerButton: {
-    padding: 4,
-    minWidth: 60,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '500',
-    color: Colors.text,
-  },
-  headerCancelText: {
-    fontSize: 16,
-    color: Colors.error,
-    fontWeight: '500',
-  },
-  headerDoneText: {
-    fontSize: 16,
-    color: Colors.success,
-    fontWeight: '600',
-    textAlign: 'right',
-  },
-  scrollContent: {
-    paddingHorizontal: 20,
-    paddingBottom: 40,
-  },
-  subtitle: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-    marginBottom: 24,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: Colors.textSecondary,
-    marginBottom: 6,
-    marginTop: 16,
-    textTransform: 'uppercase',
-    letterSpacing: 1.2,
-  },
-  input: {
-    backgroundColor: Colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    height: 48,
-    fontSize: 16,
-    color: Colors.text,
-  },
-  pickerButton: {
-    backgroundColor: Colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    height: 48,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  pickerButtonText: {
-    fontSize: 16,
-    color: Colors.text,
-  },
-  placeholderText: {
-    color: Colors.textSecondary,
-  },
-  chevron: {
-    fontSize: 20,
-    color: Colors.textSecondary,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    backgroundColor: Colors.surface,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    maxHeight: '60%',
-    paddingBottom: 34,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '500',
-    color: Colors.text,
-  },
-  modalDone: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: Colors.text,
-  },
-  customCraftRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
-    gap: 10,
-  },
-  customCraftInput: {
-    flex: 1,
-    backgroundColor: Colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    height: 42,
-    fontSize: 15,
-    color: Colors.text,
-  },
-  customCraftAddBtn: {
-    backgroundColor: Colors.success,
-    borderRadius: 10,
-    paddingHorizontal: 16,
-    height: 42,
-    justifyContent: 'center',
-  },
-  customCraftAddText: {
-    color: Colors.white,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  craftTypeRow: {
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.border,
-  },
-  craftTypeRowSelected: {
-    backgroundColor: Colors.primaryUltraLight,
-  },
-  craftTypeName: {
-    fontSize: 16,
-    color: Colors.text,
-  },
-  craftTypeNameSelected: {
-    color: Colors.primary,
-    fontWeight: '500',
-  },
-  error: {
-    color: Colors.error,
-    fontSize: 14,
-    marginTop: 16,
-    textAlign: 'center',
-  },
-  saveButton: {
-    backgroundColor: Colors.success,
-    borderRadius: 24,
-    height: 52,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 32,
-  },
-  saveButtonDisabled: {
-    opacity: 0.6,
-  },
-  saveText: {
-    color: Colors.white,
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  shareRow: {
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  shareLockedRow: {
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  shareLabel: {
-    fontSize: 16,
-    color: Colors.text,
-  },
-  shareHint: {
-    fontSize: 13,
-    color: Colors.textSecondary,
-    marginTop: 2,
-  },
-  lockedText: {
-    fontSize: 14,
-    color: Colors.primary,
-    fontWeight: '500',
-  },
-  // Materials section (post-save)
-  materialsList: {
-    marginBottom: 16,
-  },
-  materialRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 8,
-  },
-  materialTypeBadge: {
-    backgroundColor: Colors.surfaceElevated,
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    marginRight: 12,
-  },
-  materialTypeBadgeText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: Colors.textSecondary,
-  },
-  materialName: {
-    fontSize: 15,
-    color: Colors.text,
-    flex: 1,
-  },
-  addMaterialButton: {
-    borderWidth: 2,
-    borderColor: Colors.primary,
-    borderStyle: 'dashed',
-    borderRadius: 12,
-    paddingVertical: 16,
-    alignItems: 'center',
-    marginBottom: 16,
-    backgroundColor: Colors.primaryUltraLight,
-  },
-  addMaterialText: {
-    color: Colors.primary,
-    fontSize: 16,
-    fontWeight: '500',
-  },
-  statusRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  statusOption: {
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 20,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-  },
-  statusOptionActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
-  },
-  statusOptionText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: Colors.text,
-  },
-  statusOptionTextActive: {
-    color: Colors.white,
-  },
+  container: { flex: 1, backgroundColor: Colors.background },
+  content: { flexGrow: 1, paddingHorizontal: GUTTER },
+  intro: { ...Typography.body, color: Colors.textSecondary, marginBottom: Space.sm },
+  material: { flexDirection: 'row', alignItems: 'center', gap: Space.md, minHeight: 56, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  materialName: { ...Typography.cardTitle, flex: 1, paddingVertical: Space.md },
+  add: { marginTop: Space.xl },
 });

@@ -124,7 +124,7 @@ export function Chip({ label, active, onPress, menu, onLavender }: { label: stri
   const color = active ? Colors.white : onLavender ? Colors.onLavender : Colors.text;
   return (
     <TouchableOpacity
-      style={[styles.chip, onLavender && styles.chipOnLavender, active && styles.chipActive]}
+      hitSlop={4} style={[styles.chip, onLavender && styles.chipOnLavender, active && styles.chipActive]}
       onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: !!active }}
     >
       <Text style={[styles.chipText, { color }]} numberOfLines={1}>{label}</Text>

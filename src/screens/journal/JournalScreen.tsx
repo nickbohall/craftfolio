@@ -53,7 +53,7 @@ const STATUS_LABELS: Record<StatusFilter, string> = {
 
 export default function JournalScreen() {
   const { user } = useAuth();
-  const { isPremium } = usePremium();
+  const { whenReady } = usePremium();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { width } = useWindowDimensions();
   const cardWidth = (width - GUTTER * 2 - CARD_GAP) / 2;
@@ -70,13 +70,11 @@ export default function JournalScreen() {
   const [filterMadeFor, setFilterMadeFor] = useState<string | null>(null);
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
 
-  function handleAddProject() {
+  async function handleAddProject() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    if (!isPremium && projects.length >= FREE_PROJECT_LIMIT) {
-      navigation.navigate('Upgrade');
-      return;
-    }
-    navigation.navigate('AddPhotos');
+    const allowed = projects.length < FREE_PROJECT_LIMIT || (await whenReady());
+    // The Pro check can take a moment; do nothing if they have moved on.
+    if (navigation.isFocused()) navigation.navigate(allowed ? 'AddPhotos' : 'Upgrade');
   }
 
   const fetchProjects = useCallback(async () => {

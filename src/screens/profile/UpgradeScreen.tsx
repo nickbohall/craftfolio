@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Image, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../../constants/colors';
@@ -29,54 +29,48 @@ export default function UpgradeScreen({ navigation }: any) {
     getPremiumPrice().then((p) => { if (p) setPrice(p); });
   }, []);
 
-  const handlePurchase = async () => {
-    try {
-      await purchase();
-    } catch (e: any) {
-      Alert.alert('Purchase failed', e?.message ?? 'Please try again.');
-    }
-  };
-
   const openLink = (url: string) => Linking.openURL(url).catch(() => {});
 
   return (
     <View style={styles.container}>
-      <View style={[styles.hero, { paddingTop: Math.max(insets.top, 12) + 6 }]}>
-        <IconButton icon="close" label="Close" onPress={() => navigation.goBack()} color={Colors.onLavender} size={26} style={styles.close} />
-        <Image source={mascotHappy} style={styles.mascot} resizeMode="contain" />
-        <Text style={styles.title} accessibilityRole="header">
-          {isPremium ? 'You have Craftfolio Pro' : 'Keep everything you make'}
-        </Text>
-        <Text style={styles.subtitle}>
-          {isPremium ? 'Thank you for supporting a small app.' : 'Pay once. It’s yours for good, with no subscription.'}
-        </Text>
-      </View>
-      <ScallopEdge />
+      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + Space.xl }}>
+        <View style={[styles.hero, { paddingTop: Math.max(insets.top, 12) + 6 }]}>
+          <IconButton icon="close" label="Close" onPress={() => navigation.goBack()} color={Colors.onLavender} size={26} style={styles.close} />
+          <Image source={mascotHappy} style={styles.mascot} resizeMode="contain" />
+          <Text style={styles.title} accessibilityRole="header">
+            {isPremium ? 'You have Craftfolio Pro' : 'Keep everything you make'}
+          </Text>
+          <Text style={styles.subtitle}>
+            {isPremium ? 'Thank you for supporting a small app.' : 'Pay once. It’s yours for good, with no subscription.'}
+          </Text>
+        </View>
+        <ScallopEdge />
 
-      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + Space.xl }]}>
-        {BENEFITS.map((b) => (
-          <View key={b.title} style={styles.benefit}>
-            <View style={styles.benefitIcon}><Ionicons name={b.icon} size={22} color={Colors.primary} /></View>
-            <View style={styles.benefitText}>
-              <Text style={styles.benefitTitle}>{b.title}</Text>
-              <Text style={styles.benefitDetail}>{b.text}</Text>
+        <View style={styles.content}>
+          {BENEFITS.map((b) => (
+            <View key={b.title} style={styles.benefit}>
+              <View style={styles.benefitIcon}><Ionicons name={b.icon} size={22} color={Colors.primary} /></View>
+              <View style={styles.benefitText}>
+                <Text style={styles.benefitTitle}>{b.title}</Text>
+                <Text style={styles.benefitDetail}>{b.text}</Text>
+              </View>
             </View>
-          </View>
-        ))}
+          ))}
 
-        {isPremium ? (
-          <Button label="Done" onPress={() => navigation.goBack()} style={styles.buy} />
-        ) : (
-          <>
-            <Button label={`Get Pro for ${price}`} onPress={handlePurchase} loading={loading} style={styles.buy} />
-            <Button label="Restore purchase" kind="link" onPress={restore} disabled={loading} />
-            <Text style={styles.legal}>
-              One-time purchase, charged to your store account. See the{' '}
-              <Text style={styles.legalLink} onPress={() => openLink(TERMS_URL)}>terms</Text> and{' '}
-              <Text style={styles.legalLink} onPress={() => openLink(PRIVACY_URL)}>privacy policy</Text>.
-            </Text>
-          </>
-        )}
+          {isPremium ? (
+            <Button label="Done" onPress={() => navigation.goBack()} style={styles.buy} />
+          ) : (
+            <>
+              <Button label={`Get Pro for ${price}`} onPress={purchase} loading={loading} style={styles.buy} />
+              <Button label="Restore purchase" kind="link" onPress={restore} disabled={loading} />
+              <Text style={styles.legal}>
+                One-time purchase, charged to your store account. See the{' '}
+                <Text style={styles.legalLink} onPress={() => openLink(TERMS_URL)}>terms</Text> and{' '}
+                <Text style={styles.legalLink} onPress={() => openLink(PRIVACY_URL)}>privacy policy</Text>.
+              </Text>
+            </>
+          )}
+        </View>
       </ScrollView>
     </View>
   );

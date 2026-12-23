@@ -29,6 +29,7 @@ const files = new Map<string, Buffer>();
 const purchases = new Set<string>();
 const scans: { userId?: string; at: number }[] = [];
 const recoveries: string[] = [];
+const recoveryCodes = new Map<string, string>(); // email -> the code the reset email would carry
 
 const lit = (v: string) => `'${v.replace(/'/g, "''")}'`;
 const ident = (v: string) => {
@@ -150,11 +151,27 @@ async function handleAuth(path: string, url: URL, method: string, body: any, cla
     return user ? { status: 200, body: session(user) } : authError(400, 'refresh_token_not_found', 'Invalid Refresh Token');
   }
   if (path === 'user') {
-    const user = claims.sub && (await asAdmin(`select * from auth.users where id = ${lit(claims.sub)}`))[0];
+    let user = claims.sub && (await asAdmin(`select * from auth.users where id = ${lit(claims.sub)}`))[0];
+    if (user && method === 'PUT' && body.password) {
+      if (body.password.length < 6) return authError(422, 'weak_password', 'Password should be at least 6 characters.');
+      if (body.password === user.password) return authError(422, 'same_password', 'New password should be different from the old password.');
+      [user] = await asAdmin(`update auth.users set password = ${lit(body.password)} where id = ${lit(user.id)} returning *`);
+    }
     return user ? { status: 200, body: publicUser(user) } : authError(403, 'user_not_found', 'User from sub claim in JWT does not exist');
   }
   if (path === 'logout') return { status: 204 };
-  if (path === 'recover') { recoveries.push(body.email); return { status: 200, body: {} }; }
+  if (path === 'recover') {
+    recoveries.push(body.email);
+    if (await findUser(body.email)) recoveryCodes.set(body.email.toLowerCase(), String(100000 + Math.floor(Math.random() * 900000)));
+    return { status: 200, body: {} };
+  }
+  if (path === 'verify' && body.type === 'recovery') { // each code works once
+    const user = await findUser(body.email ?? '');
+    if (!user || !body.token || recoveryCodes.get(user.email) !== body.token) return authError(403, 'otp_expired', 'Token has expired or is invalid');
+    recoveryCodes.delete(user.email);
+    return { status: 200, body: session(user) };
+  }
+  if (path === 'resend') return { status: 200, body: {} };
   if (path.startsWith('admin/users/') && method === 'DELETE') {
     if (claims.role !== 'service_role') return authError(403, 'not_admin', 'User not allowed');
     await asAdmin(`delete from auth.users where id = ${lit(path.split('/')[2])}`);
@@ -376,7 +393,7 @@ async function handleTest(path: string, url: URL, body: any): Promise<Reply> {
     const email = body.email ?? `t-${randomUUID().slice(0, 8)}@example.test`;
     const password = body.password ?? 'test-password';
     const user = await createUser(email, password, { display_name: body.name ?? 'Robin Tester' }, true);
-    if (!body.new) await asAdmin(`update public.users set created_at = now() - interval '30 days' where id = ${lit(user.id)}`);
+    if (!body.new) await asAdmin(`update public.users set created_at = now() - interval '30 days', onboarded_at = now() where id = ${lit(user.id)}`);
     if (body.paid) { purchases.add(user.id); await asAdmin(`update public.users set is_paid = true where id = ${lit(user.id)}`); }
     await seedDemo(user.id, Number(body.projects ?? 0));
     return { status: 200, body: { id: user.id, email, password } };
@@ -386,6 +403,7 @@ async function handleTest(path: string, url: URL, body: any): Promise<Reply> {
   if (path === 'entitled') return { status: 200, body: { active: purchases.has(url.searchParams.get('userId') ?? '') } };
   if (path === 'next-scan') { nextScan = { status: body.status ?? 200, text: body.text ?? '' }; return { status: 200, body: {} }; }
   if (path === 'files') return { status: 200, body: [...files.keys()].filter((k) => k.includes(url.searchParams.get('userId') ?? '')) };
+  if (path === 'recovery-code') return { status: 200, body: { code: recoveryCodes.get(body.email.toLowerCase()) ?? null } };
   if (path === 'recoveries') return { status: 200, body: recoveries };
   if (path === 'sql') return { status: 200, body: await asAdmin(body.sql) }; // inspect state directly
   return { status: 404, body: { message: 'unknown test control' } };
@@ -440,8 +458,8 @@ async function main() {
       let file = join(DIST, decodeURIComponent(p));
       if (!file.startsWith(DIST) || !existsSync(file) || statSync(file).isDirectory()) file = join(DIST, 'index.html');
       if (!existsSync(file)) return send({ status: 404, body: { message: 'App not built. Run: npm run e2e:build' } });
-      // The build points at port 4810; serve it for whichever port this copy runs on.
-      if (extname(file) === '.js') return send({ status: 200, raw: readFileSync(file, 'utf8').replaceAll('http://localhost:4810', BASE), type: MIME['.js'] });
+      // Builds share a cache, so the address inside may be any test port; serve it for the port this copy runs on.
+      if (extname(file) === '.js') return send({ status: 200, raw: readFileSync(file, 'utf8').replace(/http:\/\/localhost:48\d\d/g, BASE), type: MIME['.js'] });
       return send({ status: 200, raw: readFileSync(file), type: MIME[extname(file)] ?? 'application/octet-stream' });
     } catch (e) {
       send(pgError(e));

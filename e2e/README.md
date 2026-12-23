@@ -14,7 +14,8 @@ Nothing here can reach the live project: `.env` is ignored and non-local request
   `sql(page, '...')` reads the database; `control(page, ...)` steers the backend.
 - In the page: `window.__picker = { cancel, denyCamera, count }`,
   `window.__store = { outcome: 'success'|'cancel'|'error'|'pending', offline, noOffering }`,
-  and `window.__shares` lists what was shared.
+  and `window.__shares` lists what was shared. `__store` also takes `unentitled`, `loginFails` and `restoreDelay`;
+  `window.__storeUpdate()` sends the store's "purchase changed" event.
 - Run two copies side by side with `E2E_PORT` and `E2E_DIST`.
 
 Not covered: real camera, real App Store purchases, Apple and Google sign-in, keyboards, haptics,

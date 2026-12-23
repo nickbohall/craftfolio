@@ -309,6 +309,7 @@ export type Database = {
           email: string
           id: string
           is_paid: boolean
+          onboarded_at: string | null
           portfolio_slug: string | null
         }
         Insert: {
@@ -318,6 +319,7 @@ export type Database = {
           email: string
           id: string
           is_paid?: boolean
+          onboarded_at?: string | null
           portfolio_slug?: string | null
         }
         Update: {
@@ -327,6 +329,7 @@ export type Database = {
           email?: string
           id?: string
           is_paid?: boolean
+          onboarded_at?: string | null
           portfolio_slug?: string | null
         }
         Relationships: []

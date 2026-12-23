@@ -1,50 +1,53 @@
 import React, { useEffect, useRef } from 'react';
-import { View, Animated, StyleSheet, Dimensions } from 'react-native';
+import { Animated, StyleProp, StyleSheet, View, ViewStyle, useWindowDimensions } from 'react-native';
 import { Colors } from '../constants/colors';
+import { GUTTER, Radius, Space } from '../constants/typography';
 
-const SCREEN_WIDTH = Dimensions.get('window').width;
-const CARD_GAP = 12;
-const CARD_WIDTH = (SCREEN_WIDTH - 20 * 2 - CARD_GAP) / 2;
+const CARD_GAP = 14;
 
-function PulseBox({ style }: { style: any }) {
-  const opacity = useRef(new Animated.Value(0.3)).current;
-
+function PulseBox({ style }: { style: StyleProp<ViewStyle> }) {
+  const opacity = useRef(new Animated.Value(0.5)).current;
   useEffect(() => {
     const anim = Animated.loop(
       Animated.sequence([
-        Animated.timing(opacity, { toValue: 0.7, duration: 800, useNativeDriver: true }),
-        Animated.timing(opacity, { toValue: 0.3, duration: 800, useNativeDriver: true }),
+        Animated.timing(opacity, { toValue: 1, duration: 800, useNativeDriver: true }),
+        Animated.timing(opacity, { toValue: 0.5, duration: 800, useNativeDriver: true }),
       ])
     );
     anim.start();
     return () => anim.stop();
   }, []);
-
-  return <Animated.View style={[style, { opacity }]} />;
+  return <Animated.View style={[styles.box, style, { opacity }]} />;
 }
 
+/** The Journal's photo grid while it loads. */
 export function JournalSkeleton() {
+  const { width } = useWindowDimensions();
+  const cardWidth = (width - GUTTER * 2 - CARD_GAP) / 2;
   return (
-    <View style={styles.journalGrid}>
+    <View style={styles.grid}>
       {[0, 1, 2, 3, 4, 5].map((i) => (
-        <View key={i} style={styles.journalCard}>
-          <PulseBox style={styles.journalImage} />
-          <PulseBox style={styles.journalTitle} />
-          <PulseBox style={styles.journalSubtitle} />
+        <View key={i} style={{ width: cardWidth }}>
+          <PulseBox style={{ height: cardWidth * 1.18, borderRadius: Radius.lg }} />
+          <PulseBox style={styles.title} />
+          <PulseBox style={styles.subtitle} />
         </View>
       ))}
     </View>
   );
 }
 
+/** The stash's rows while they load. */
 export function MaterialsSkeleton() {
   return (
-    <View style={styles.materialsList}>
-      {[0, 1, 2, 3, 4].map((i) => (
-        <View key={i} style={styles.materialCard}>
-          <PulseBox style={styles.materialBadge} />
-          <PulseBox style={styles.materialTitle} />
-          <PulseBox style={styles.materialDetail} />
+    <View style={styles.rows}>
+      {[0, 1, 2, 3, 4, 5].map((i) => (
+        <View key={i} style={styles.row}>
+          <View style={styles.words}>
+            <PulseBox style={styles.title} />
+            <PulseBox style={styles.subtitle} />
+          </View>
+          <PulseBox style={styles.amount} />
         </View>
       ))}
     </View>
@@ -52,74 +55,12 @@ export function MaterialsSkeleton() {
 }
 
 const styles = StyleSheet.create({
-  journalGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    paddingHorizontal: 20,
-    gap: CARD_GAP,
-    paddingTop: 12,
-  },
-  journalCard: {
-    width: CARD_WIDTH,
-    backgroundColor: Colors.surface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    overflow: 'hidden',
-    marginBottom: 0,
-  },
-  journalImage: {
-    width: '100%',
-    height: CARD_WIDTH,
-    backgroundColor: Colors.surfaceElevated,
-  },
-  journalTitle: {
-    height: 14,
-    width: '70%',
-    backgroundColor: Colors.surfaceElevated,
-    borderRadius: 4,
-    marginTop: 10,
-    marginHorizontal: 10,
-  },
-  journalSubtitle: {
-    height: 10,
-    width: '45%',
-    backgroundColor: Colors.surfaceElevated,
-    borderRadius: 4,
-    marginTop: 6,
-    marginHorizontal: 10,
-    marginBottom: 12,
-  },
-  materialsList: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    gap: 10,
-  },
-  materialCard: {
-    backgroundColor: Colors.surface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    padding: 14,
-  },
-  materialBadge: {
-    height: 20,
-    width: 60,
-    backgroundColor: Colors.surfaceElevated,
-    borderRadius: 6,
-    marginBottom: 8,
-  },
-  materialTitle: {
-    height: 14,
-    width: '60%',
-    backgroundColor: Colors.surfaceElevated,
-    borderRadius: 4,
-    marginBottom: 6,
-  },
-  materialDetail: {
-    height: 10,
-    width: '40%',
-    backgroundColor: Colors.surfaceElevated,
-    borderRadius: 4,
-  },
+  box: { backgroundColor: Colors.surfaceElevated },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', columnGap: CARD_GAP, rowGap: Space.xl, paddingHorizontal: GUTTER, paddingTop: Space.xl },
+  title: { height: 15, width: '70%', borderRadius: 7, marginTop: 10 },
+  subtitle: { height: 12, width: '45%', borderRadius: 6, marginTop: 7 },
+  rows: { paddingHorizontal: GUTTER, paddingTop: Space.lg },
+  row: { flexDirection: 'row', alignItems: 'center', gap: Space.lg, paddingBottom: Space.lg, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  words: { flex: 1 },
+  amount: { width: 70, height: 20, borderRadius: 10, marginTop: 10 },
 });

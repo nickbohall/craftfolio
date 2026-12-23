@@ -1,362 +1,232 @@
-import React, { useState, useCallback, useRef } from 'react';
-import { View, Text, Image, TouchableOpacity, Alert, StyleSheet, ActivityIndicator, TextInput } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Image, Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { Button, Field, IconButton, TabHeader, Tag } from '../../components/ui';
 import { Colors } from '../../constants/colors';
-import { supabase, signOut } from '../../lib/supabase';
+import { Fonts, GUTTER, Radius, Space, Typography } from '../../constants/typography';
 import { useAuth } from '../../hooks/useAuth';
 import { usePremium } from '../../hooks/usePremium';
-import { sharePortfolio } from '../../lib/sharing';
 import { APP_VERSION } from '../../lib/analytics';
+import { FALLBACK_PRICE } from '../../lib/plan';
+import { getPremiumPrice } from '../../lib/revenuecat';
+import { sharePortfolio } from '../../lib/sharing';
+import { accountIsGone, signOut, supabase } from '../../lib/supabase';
+import { MAX_NAME_LENGTH, cleanName } from '../../lib/validation';
+
+const SUPPORT = 'support@getcraftfolio.com';
+const PRIVACY_URL = 'https://getcraftfolio.com/privacy';
 
 export default function ProfileScreen() {
   const { user } = useAuth();
-  const { isPremium, devToggle } = usePremium();
+  const { isPremium, loading: premiumLoading, devToggle } = usePremium();
   const navigation = useNavigation<any>();
-  const [portfolioSlug, setPortfolioSlug] = useState<string | null>(null);
-  const [displayName, setDisplayName] = useState<string>('');
-  const [editingName, setEditingName] = useState(false);
-  const [editNameValue, setEditNameValue] = useState('');
+  const [profile, setProfile] = useState<{ display_name: string | null; portfolio_slug: string | null } | null>(null);
+  const [draftName, setDraftName] = useState<string | null>(null); // null when not editing
+  const [nameError, setNameError] = useState('');
   const [savingName, setSavingName] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [price, setPrice] = useState(FALLBACK_PRICE);
+  const [busy, setBusy] = useState<'signOut' | 'delete' | null>(null);
   const [devUnlocked, setDevUnlocked] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const tapCountRef = useRef(0);
-  const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const versionTaps = useRef<number[]>([]);
 
   useFocusEffect(
     useCallback(() => {
       if (!user) return;
-      supabase
-        .from('users')
-        .select('portfolio_slug, display_name')
-        .eq('id', user.id)
-        .single()
-        .then(({ data }) => {
-          if (data) {
-            setPortfolioSlug((data as any).portfolio_slug ?? null);
-            setDisplayName((data as any).display_name ?? '');
-          }
-        });
+      supabase.from('users').select('portfolio_slug, display_name').eq('id', user.id).maybeSingle()
+        .then(({ data }) => { if (data) setProfile(data); });
     }, [user])
   );
 
-  async function handleSaveName() {
-    if (!user) return;
-    const trimmed = editNameValue.trim();
-    if (!trimmed || trimmed === displayName) {
-      setEditingName(false);
-      return;
-    }
-    setSavingName(true);
-    // The portfolio address stays the same, so links people already shared keep working.
-    const { error } = await supabase.from('users').update({ display_name: trimmed }).eq('id', user.id);
-    setSavingName(false);
-    if (error) {
-      Alert.alert('Could not save your name', 'Check your connection and try again.');
-      return;
-    }
-    setDisplayName(trimmed);
-    setEditingName(false);
+  // The store can only answer once the Pro check has connected to it.
+  useEffect(() => {
+    if (!premiumLoading && !isPremium) getPremiumPrice().then((p) => { if (p) setPrice(p); });
+  }, [premiumLoading, isPremium]);
+
+  const savedName = cleanName(profile?.display_name ?? '');
+
+  function stopEditing() {
+    setDraftName(null);
+    setNameError('');
   }
 
-  function handleDeleteAccount() {
+  async function handleSaveName() {
+    if (!user || draftName === null || savingName) return;
+    const name = cleanName(draftName);
+    if (!name) {
+      setNameError('Type a name first. A nickname is fine.');
+      return;
+    }
+    if (name === profile?.display_name) return stopEditing();
+    setNameError('');
+    setSavingName(true);
+    // The portfolio address stays the same, so links people already shared keep working.
+    const { data, error } = await supabase.from('users').update({ display_name: name })
+      .eq('id', user.id).select('portfolio_slug, display_name').maybeSingle();
+    setSavingName(false);
+    if (error || !data) {
+      setNameError('Couldn’t save your name. Check your connection and try again.');
+      return;
+    }
+    setProfile(data);
+    stopEditing();
+  }
+
+  async function handleShare() {
+    if (!user || sharing) return;
+    setSharing(true);
+    await sharePortfolio(user.id, profile?.portfolio_slug ?? null).finally(() => setSharing(false));
+  }
+
+  async function handleSignOut() {
+    if (busy) return;
+    setBusy('signOut');
+    try {
+      await signOut();
+    } catch {
+      Alert.alert('Couldn’t sign out', 'You’re still signed in. Please try again.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function deleteAccount() {
+    setBusy('delete');
+    try {
+      const { data, error } = await supabase.functions.invoke('delete-account');
+      // The reply can get lost after the account is already gone, so ask before calling it a failure.
+      const deleted = (!error && data?.success) || (await accountIsGone());
+      if (!deleted) {
+        Alert.alert('Your account wasn’t deleted', `Check your connection and try again. If it keeps happening, email ${SUPPORT} and we’ll delete it for you.`);
+        return;
+      }
+      await signOut();
+      Alert.alert('Account deleted', 'Your account, projects and photos are gone. Thank you for making things with us.');
+    } catch {
+      Alert.alert('Something went wrong', `Please try again, or email ${SUPPORT}.`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function confirmDelete() {
+    if (busy) return;
     Alert.alert(
-      'Delete Account',
-      'This will permanently delete your account and all your projects, photos, and materials. This cannot be undone.',
+      'Delete your account?',
+      'This permanently deletes your projects, photos and materials. It can’t be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete My Account',
-          style: 'destructive',
-          onPress: async () => {
-            setDeleting(true);
-            try {
-              const { data: { session } } = await supabase.auth.getSession();
-              if (!session) throw new Error('No session');
-
-              const response = await supabase.functions.invoke('delete-account', {
-                headers: { Authorization: `Bearer ${session.access_token}` },
-              });
-
-              if (response.error || !response.data?.success) {
-                throw new Error('Delete failed');
-              }
-
-              await signOut();
-            } catch {
-              Alert.alert(
-                'Error',
-                'Something went wrong. Email support@getcraftfolio.com to request deletion.'
-              );
-            } finally {
-              setDeleting(false);
-            }
-          },
-        },
-      ]
+        { text: 'Delete my account', style: 'destructive', onPress: deleteAccount },
+      ],
     );
   }
 
-  function handleSharePortfolio() {
-    if (user) sharePortfolio(user.id, portfolioSlug);
+  const openLink = (url: string, fallback: string) => Linking.openURL(url).catch(() => Alert.alert('Couldn’t open that', fallback));
+
+  // Seven quick taps on the version show the Pro switch in development builds.
+  function handleVersionTap() {
+    const now = Date.now();
+    versionTaps.current = [...versionTaps.current.filter((t) => now - t < 3000), now];
+    if (versionTaps.current.length < 7) return;
+    versionTaps.current = [];
+    setDevUnlocked((on) => !on);
   }
 
   return (
     <View style={styles.container}>
-      <View style={styles.headerBand}>
-        <Text style={styles.headerTitle}>My Profile</Text>
-      </View>
-
-      <View style={styles.profileSection}>
-        <Image
-          source={require('../../../assets/images/mascot-icon.png')}
-          style={styles.mascot}
-          resizeMode="contain"
-        />
-        {editingName ? (
-          <View style={styles.editNameRow}>
-            <TextInput
-              style={styles.editNameInput}
-              value={editNameValue}
-              onChangeText={setEditNameValue}
-              autoFocus
-              returnKeyType="done"
-              onSubmitEditing={handleSaveName}
-              placeholder="Display name"
-              placeholderTextColor={Colors.textTertiary}
-            />
-            {savingName ? (
-              <ActivityIndicator size="small" color={Colors.success} />
+      <TabHeader title="Profile" />
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+        <View style={styles.person}>
+          {/* Small phones need the whole row for typing. */}
+          {draftName === null && <Image source={require('../../../assets/images/mascot-icon.png')} style={styles.mascot} resizeMode="contain" />}
+          <View style={styles.personText}>
+            {draftName === null ? (
+              <TouchableOpacity
+                style={styles.nameRow} disabled={!profile} onPress={() => setDraftName(savedName)}
+                accessibilityRole="button" accessibilityLabel={savedName ? `${savedName}, edit name` : 'Add your name'}
+              >
+                <Text style={styles.name} numberOfLines={2}>{savedName || (profile ? 'Add your name' : ' ')}</Text>
+                {!!profile && <Ionicons name="pencil" size={17} color={Colors.primary} />}
+              </TouchableOpacity>
             ) : (
-              <>
-                <TouchableOpacity onPress={handleSaveName} hitSlop={8}>
-                  <Ionicons name="checkmark-circle" size={24} color={Colors.success} />
-                </TouchableOpacity>
-                <TouchableOpacity onPress={() => setEditingName(false)} hitSlop={8}>
-                  <Ionicons name="close-circle" size={24} color={Colors.error} />
-                </TouchableOpacity>
-              </>
+              <Field
+                placeholder="Display name" value={draftName} onChangeText={setDraftName} error={nameError} maxLength={MAX_NAME_LENGTH}
+                autoFocus autoCapitalize="words" returnKeyType="done" onSubmitEditing={handleSaveName} editable={!savingName}
+                containerStyle={styles.nameField}
+                right={savingName ? <ActivityIndicator color={Colors.primary} style={styles.nameBusy} /> : (
+                  <>
+                    <IconButton icon="close" label="Cancel" color={Colors.textTertiary} onPress={stopEditing} style={styles.nameAction} />
+                    <IconButton icon="checkmark" label="Save name" onPress={handleSaveName} style={styles.nameAction} />
+                  </>
+                )}
+              />
             )}
+            {!!user?.email && <Text style={styles.email} numberOfLines={1}>{user.email}</Text>}
+            {isPremium && <Tag label="Pro" tone="brand" style={styles.proTag} />}
           </View>
-        ) : (
-          <TouchableOpacity
-            style={styles.nameRow}
-            onPress={() => { setEditNameValue(displayName); setEditingName(true); }}
-          >
-            <Text style={styles.displayName}>{displayName || 'Crafter'}</Text>
-            <Ionicons name="pencil" size={16} color={Colors.textTertiary} style={{ marginLeft: 6 }} />
-          </TouchableOpacity>
-        )}
-        <Text style={styles.email}>{user?.email}</Text>
-        {isPremium && (
-          <View style={styles.premiumBadge}>
-            <Ionicons name="sparkles" size={12} color="#4A3D6B" />
-            <Text style={styles.premiumBadgeText}>Premium</Text>
-          </View>
-        )}
-      </View>
+        </View>
 
-      <View style={styles.cardGroup}>
-        <TouchableOpacity style={styles.row} onPress={handleSharePortfolio}>
-          <Text style={styles.rowText}>Share Portfolio</Text>
-          {isPremium ? (
-            <Text style={styles.chevron}>›</Text>
-          ) : (
-            <Text style={styles.lockedText}>Premium</Text>
-          )}
-        </TouchableOpacity>
+        <Button label="Share my portfolio" icon="share-outline" onPress={handleShare} loading={sharing} />
+        <Text style={styles.shareHint}>One page with every project you’ve made public.</Text>
 
-        {!isPremium && (
-          <TouchableOpacity
-            style={styles.row}
-            onPress={() => navigation.navigate('Upgrade')}
-          >
-            <Text style={styles.rowText}>Upgrade to Premium</Text>
-            <Text style={styles.chevron}>›</Text>
+        {!isPremium && !premiumLoading && (
+          <TouchableOpacity style={styles.pro} onPress={() => navigation.navigate('Upgrade')} activeOpacity={0.8} accessibilityRole="button">
+            <View style={styles.proText}>
+              <Text style={styles.proTitle}>Get Craftfolio Pro</Text>
+              <Text style={styles.proDetail}>Unlimited projects and label scanning. {price} once, no subscription.</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color={Colors.onLavender} />
           </TouchableOpacity>
         )}
 
-        <TouchableOpacity style={styles.row} onPress={signOut}>
-          <Text style={styles.rowText}>Sign Out</Text>
-          <Text style={styles.chevron}>›</Text>
-        </TouchableOpacity>
+        <View style={styles.rows}>
+          <Row label="Get help" onPress={() => openLink(`mailto:${SUPPORT}`, `Email us at ${SUPPORT}.`)} />
+          <Row label="Privacy policy" onPress={() => openLink(PRIVACY_URL, 'Visit getcraftfolio.com/privacy.')} />
+          {__DEV__ && devUnlocked && <Row label={`Toggle Pro (dev): ${isPremium ? 'on' : 'off'}`} onPress={devToggle} />}
+          <Row label="Sign out" onPress={handleSignOut} busy={busy === 'signOut'} />
+          <Row label="Delete account" onPress={confirmDelete} busy={busy === 'delete'} danger last />
+        </View>
 
-        {__DEV__ && devUnlocked && (
-          <TouchableOpacity style={styles.row} onPress={devToggle}>
-            <Text style={styles.rowText}>Toggle Premium (Dev)</Text>
-            <Text style={styles.devBadge}>{isPremium ? 'ON' : 'OFF'}</Text>
-          </TouchableOpacity>
-        )}
-      </View>
-
-      <TouchableOpacity
-        style={styles.deleteRow}
-        onPress={handleDeleteAccount}
-        disabled={deleting}
-      >
-        {deleting ? (
-          <ActivityIndicator size="small" color="#D32F2F" />
-        ) : (
-          <Text style={styles.deleteText}>Delete Account</Text>
-        )}
-      </TouchableOpacity>
-
-      <TouchableOpacity
-        style={styles.versionContainer}
-        activeOpacity={1}
-        onPress={() => {
-          tapCountRef.current += 1;
-          if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
-          if (tapCountRef.current >= 7) {
-            tapCountRef.current = 0;
-            setDevUnlocked((prev) => !prev);
-          } else {
-            tapTimerRef.current = setTimeout(() => {
-              tapCountRef.current = 0;
-            }, 2000);
-          }
-        }}
-      >
-        <Text style={styles.versionText}>Craftfolio v{APP_VERSION}</Text>
-      </TouchableOpacity>
+        <Text style={styles.version} onPress={__DEV__ ? handleVersionTap : undefined}>Craftfolio {APP_VERSION}</Text>
+      </ScrollView>
     </View>
   );
 }
 
+function Row({ label, onPress, busy, danger, last }: { label: string; onPress: () => void; busy?: boolean; danger?: boolean; last?: boolean }) {
+  return (
+    <TouchableOpacity
+      style={[styles.row, last && styles.rowLast]} onPress={onPress} disabled={busy}
+      accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ busy: !!busy }}
+    >
+      <Text style={[styles.rowText, danger && { color: Colors.error }]}>{label}</Text>
+      {busy && <ActivityIndicator color={danger ? Colors.error : Colors.primary} />}
+    </TouchableOpacity>
+  );
+}
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.background,
-  },
-  headerBand: {
-    backgroundColor: Colors.primaryLight,
-    paddingTop: 60,
-    paddingBottom: 16,
-    paddingHorizontal: 20,
-  },
-  headerTitle: {
-    fontSize: 28,
-    fontWeight: '700',
-    color: '#4A3D6B',
-  },
-  profileSection: {
-    alignItems: 'center',
-    paddingTop: 20,
-    paddingHorizontal: 20,
-    marginBottom: 32,
-  },
-  mascot: {
-    width: 80,
-    height: 80,
-    marginBottom: 12,
-  },
-  nameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  displayName: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: Colors.text,
-  },
-  editNameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 4,
-  },
-  editNameInput: {
-    backgroundColor: Colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    height: 40,
-    fontSize: 16,
-    color: Colors.text,
-    minWidth: 180,
-    textAlign: 'center',
-  },
-  email: {
-    fontSize: 14,
-    color: Colors.textSecondary,
-  },
-  premiumBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: Colors.primaryLight,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    marginTop: 8,
-  },
-  premiumBadgeText: {
-    color: '#4A3D6B',
-    fontWeight: '700',
-    fontSize: 11,
-    letterSpacing: 0.5,
-  },
-  cardGroup: {
-    gap: 1,
-    paddingHorizontal: 20,
-  },
-  row: {
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 16,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  rowText: {
-    fontSize: 16,
-    color: Colors.text,
-    fontWeight: '400',
-  },
-  chevron: {
-    fontSize: 20,
-    color: Colors.textSecondary,
-  },
-  lockedText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: Colors.primary,
-  },
-  devBadge: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: Colors.primary,
-  },
-  deleteRow: {
-    marginHorizontal: 20,
-    marginTop: 20,
-    paddingVertical: 16,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#FFCDD2',
-    backgroundColor: '#FFF5F5',
-    alignItems: 'center',
-  },
-  deleteText: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: '#D32F2F',
-  },
-  versionContainer: {
-    alignItems: 'center',
-    paddingVertical: 20,
-    marginTop: 'auto',
-    marginBottom: 30,
-  },
-  versionText: {
-    fontSize: 12,
-    color: Colors.textTertiary,
-  },
+  container: { flex: 1, backgroundColor: Colors.background },
+  content: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: GUTTER, paddingTop: Space.lg, paddingBottom: Space.xxl },
+  person: { flexDirection: 'row', alignItems: 'center', gap: Space.lg, marginBottom: Space.xl },
+  mascot: { width: 76, height: 76 },
+  personText: { flex: 1, minWidth: 0 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: Space.sm, minHeight: 44 },
+  name: { ...Typography.pageTitle, fontSize: 24, lineHeight: 30, flexShrink: 1 },
+  nameField: { marginBottom: Space.xs },
+  nameAction: { width: 44, height: 44 },
+  nameBusy: { marginHorizontal: 14 },
+  email: { ...Typography.cardSubtitle },
+  proTag: { marginTop: Space.sm },
+  shareHint: { ...Typography.small, textAlign: 'center', marginTop: Space.sm },
+  pro: { flexDirection: 'row', alignItems: 'center', gap: Space.md, marginTop: Space.xl, padding: Space.lg, borderRadius: Radius.lg, backgroundColor: Colors.primaryLight },
+  proText: { flex: 1 },
+  proTitle: { fontFamily: Fonts.title, fontSize: 19, lineHeight: 24, color: Colors.onLavender },
+  proDetail: { fontFamily: Fonts.bodyMedium, fontSize: 15, lineHeight: 21, color: Colors.onLavender, marginTop: 2 },
+  rows: { marginTop: Space.xl },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 50, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  rowLast: { borderBottomWidth: 0 },
+  rowText: { ...Typography.body },
+  version: { ...Typography.small, color: Colors.textTertiary, textAlign: 'center', marginTop: Space.lg, paddingVertical: Space.md },
 });

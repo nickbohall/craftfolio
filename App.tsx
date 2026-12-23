@@ -1,11 +1,5 @@
-import React, { useEffect } from 'react';
-import {
-  View,
-  Text,
-  Image,
-  StyleSheet,
-  ActivityIndicator,
-} from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -18,8 +12,9 @@ import { Figtree_400Regular } from '@expo-google-fonts/figtree/400Regular';
 import { Figtree_500Medium } from '@expo-google-fonts/figtree/500Medium';
 import { Figtree_600SemiBold } from '@expo-google-fonts/figtree/600SemiBold';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { EmptyState } from './src/components/ui';
 import { useAuth, AuthProvider } from './src/hooks/useAuth';
-import { supabase } from './src/lib/supabase';
+import { readRecoveryLink } from './src/lib/supabase';
 import { PremiumProvider } from './src/hooks/usePremium';
 import { track } from './src/lib/analytics';
 import { Colors } from './src/constants/colors';
@@ -37,15 +32,16 @@ import MaterialsScreen from './src/screens/materials/MaterialsScreen';
 import ProfileScreen from './src/screens/profile/ProfileScreen';
 import UpgradeScreen from './src/screens/profile/UpgradeScreen';
 import WelcomeScreen from './src/screens/onboarding/WelcomeScreen';
-import FeaturesScreen from './src/screens/onboarding/FeaturesScreen';
 import SetNameScreen from './src/screens/onboarding/SetNameScreen';
 import ForgotPasswordScreen from './src/screens/auth/ForgotPasswordScreen';
+import ResetPasswordScreen from './src/screens/auth/ResetPasswordScreen';
 
 type RootStackParamList = {
   Tabs: undefined;
-  SignIn: undefined;
+  SignIn: { email?: string } | undefined;
   SignUp: undefined;
-  ForgotPassword: undefined;
+  ForgotPassword: { email?: string } | undefined;
+  ResetPassword: { email: string } | undefined;
   AddPhotos: undefined;
   AddDetails: { photos: string[] };
   AddMaterial: { projectId: string; materialId?: string };
@@ -54,7 +50,6 @@ type RootStackParamList = {
   EditPhotos: { projectId: string };
   Upgrade: undefined;
   OnboardingWelcome: undefined;
-  OnboardingFeatures: undefined;
   OnboardingSetName: undefined;
 };
 
@@ -89,13 +84,15 @@ function TabNavigator() {
 export default function App() {
   return (
     <AuthProvider>
-      <AppContent />
+      <PremiumProvider>
+        <AppContent />
+      </PremiumProvider>
     </AuthProvider>
   );
 }
 
 function AppContent() {
-  const { session, loading, isNewUser } = useAuth();
+  const { session, loading, offline, retry, isNewUser, recovery, openRecoveryLink } = useAuth();
   const userId = session?.user.id;
   const [fontsLoaded, fontError] = useFonts({ Fredoka_500Medium, Fredoka_600SemiBold, Figtree_400Regular, Figtree_500Medium, Figtree_600SemiBold });
 
@@ -104,22 +101,15 @@ function AppContent() {
   }, [loading, userId]);
 
   useEffect(() => {
-    const handleDeepLink = async (event: { url: string }) => {
-      if (event.url.includes('auth/callback')) {
-        await supabase.auth.exchangeCodeForSession(event.url);
-      }
+    const open = (url: string | null) => {
+      const tokens = url && readRecoveryLink(url);
+      if (!tokens) return;
+      openRecoveryLink(tokens).catch(() => Alert.alert('That link no longer works', 'Tap “Forgot password?” and we’ll email you a code instead.'));
     };
-
-    const subscription = Linking.addEventListener('url', handleDeepLink);
-
-    Linking.getInitialURL().then(url => {
-      if (url && url.includes('auth/callback')) {
-        supabase.auth.exchangeCodeForSession(url);
-      }
-    });
-
+    Linking.getInitialURL().then(open).catch(() => {});
+    const subscription = Linking.addEventListener('url', (event) => open(event.url));
     return () => subscription.remove();
-  }, []);
+  }, [openRecoveryLink]);
 
   // If a font can't load, carry on with the system font.
   if (loading || (!fontsLoaded && !fontError)) {
@@ -137,37 +127,58 @@ function AppContent() {
     );
   }
 
+  if (offline) return <OfflineScreen onRetry={retry} />;
+
   return (
-    <PremiumProvider>
-      <NavigationContainer>
-        <Stack.Navigator screenOptions={{ headerShown: false }}>
-          {!session ? (
-            <>
-              <Stack.Screen name="SignIn" component={SignInScreen} />
-              <Stack.Screen name="SignUp" component={SignUpScreen} />
-              <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
-            </>
-          ) : isNewUser ? (
-            <>
-              <Stack.Screen name="OnboardingWelcome" component={WelcomeScreen} />
-              <Stack.Screen name="OnboardingFeatures" component={FeaturesScreen} />
-              <Stack.Screen name="OnboardingSetName" component={SetNameScreen} />
-            </>
-          ) : (
-            <>
-              <Stack.Screen name="Tabs" component={TabNavigator} />
-              <Stack.Screen name="AddPhotos" component={AddPhotosScreen} />
-              <Stack.Screen name="AddDetails" component={AddDetailsScreen} />
-              <Stack.Screen name="AddMaterial" component={AddMaterialScreen} />
-              <Stack.Screen name="ProjectDetail" component={ProjectDetailScreen} />
-              <Stack.Screen name="EditProject" component={EditProjectScreen} />
-              <Stack.Screen name="EditPhotos" component={EditPhotosScreen} />
-              <Stack.Screen name="Upgrade" component={UpgradeScreen} />
-            </>
-          )}
-        </Stack.Navigator>
-      </NavigationContainer>
-    </PremiumProvider>
+    <NavigationContainer>
+      <Stack.Navigator screenOptions={{ headerShown: false }}>
+        {recovery === 'link' ? (
+          <Stack.Screen name="ResetPassword" component={ResetPasswordScreen} />
+        ) : !session ? (
+          <>
+            <Stack.Screen name="SignIn" component={SignInScreen} />
+            <Stack.Screen name="SignUp" component={SignUpScreen} />
+            <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
+            <Stack.Screen name="ResetPassword" component={ResetPasswordScreen} />
+          </>
+        ) : isNewUser ? (
+          <>
+            <Stack.Screen name="OnboardingWelcome" component={WelcomeScreen} />
+            <Stack.Screen name="OnboardingSetName" component={SetNameScreen} />
+          </>
+        ) : (
+          <>
+            <Stack.Screen name="Tabs" component={TabNavigator} />
+            <Stack.Screen name="AddPhotos" component={AddPhotosScreen} />
+            <Stack.Screen name="AddDetails" component={AddDetailsScreen} />
+            <Stack.Screen name="AddMaterial" component={AddMaterialScreen} />
+            <Stack.Screen name="ProjectDetail" component={ProjectDetailScreen} />
+            <Stack.Screen name="EditProject" component={EditProjectScreen} />
+            <Stack.Screen name="EditPhotos" component={EditPhotosScreen} />
+            <Stack.Screen name="Upgrade" component={UpgradeScreen} />
+          </>
+        )}
+      </Stack.Navigator>
+    </NavigationContainer>
+  );
+}
+
+function OfflineScreen({ onRetry }: { onRetry: () => Promise<void> }) {
+  const [trying, setTrying] = useState(false);
+  return (
+    <ScrollView style={styles.offline} contentContainerStyle={styles.offlineContent}>
+      <EmptyState
+        image={require('./assets/images/mascot-neutral.png')}
+        title="You’re offline"
+        text="Craftfolio needs a connection to open your journal. You’re still signed in, and everything is safe."
+        action={trying ? 'Trying…' : 'Try again'}
+        onAction={() => {
+          if (trying) return;
+          setTrying(true);
+          onRetry().finally(() => setTrying(false));
+        }}
+      />
+    </ScrollView>
   );
 }
 
@@ -178,6 +189,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: Colors.background,
   },
+  offline: { flex: 1, backgroundColor: Colors.background },
+  offlineContent: { flexGrow: 1 },
   splashMascot: {
     width: 180,
     height: 180,

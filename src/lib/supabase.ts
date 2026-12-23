@@ -7,12 +7,17 @@ import * as Crypto from 'expo-crypto';
 import { File as ExpoFile } from 'expo-file-system';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import type { Database } from '../types/database';
-import { logInPurchases, logOutPurchases } from './revenuecat';
+import { logOutPurchases } from './revenuecat';
+import { generateSlug } from './slugUtils';
+import { cleanName } from './validation';
 
 WebBrowser.maybeCompleteAuthSession();
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
+
+// supabase-js's own default name, spelled out so we can tell "signed out" from "can't refresh right now".
+const SESSION_KEY = `sb-${new URL(supabaseUrl).hostname.split('.')[0]}-auth-token`;
 
 const ExpoSecureStoreAdapter = {
   getItem: (key: string) => SecureStore.getItemAsync(key),
@@ -23,49 +28,60 @@ const ExpoSecureStoreAdapter = {
 export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
   auth: {
     storage: ExpoSecureStoreAdapter,
+    storageKey: SESSION_KEY,
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: false,
   },
 });
 
-import { generateSlug } from './slugUtils';
+/** Whether this phone holds a session, even one that can't be refreshed right now. */
+export async function hasStoredSession(): Promise<boolean> {
+  return !!(await SecureStore.getItemAsync(SESSION_KEY).catch(() => null));
+}
 
+/** A plain sentence for anything the sign-in service can answer. */
+export function authMessage(e: any): string {
+  switch (e?.code) {
+    case 'invalid_credentials': return 'That email and password don’t match. Try again, or reset your password.';
+    case 'email_not_confirmed': return 'Your email isn’t confirmed yet. Open the link we sent you, then sign in.';
+    case 'email_address_invalid':
+    case 'validation_failed': return 'Please enter a valid email address.';
+    case 'weak_password': return 'That password is too easy to guess. Try a longer one.';
+    case 'same_password': return 'That’s already your password. Choose a different one.';
+    case 'otp_expired': return 'That code is wrong or has expired. Check the newest email, or send a new code.';
+    case 'over_email_send_rate_limit':
+    case 'over_request_rate_limit': return 'Too many tries. Wait a minute, then try again.';
+  }
+  if (e?.status === 429) return 'Too many tries. Wait a minute, then try again.';
+  if (e?.name === 'AuthRetryableFetchError') return 'Couldn’t connect. Check your connection and try again.';
+  return 'Something went wrong. Please try again.';
+}
+
+/**
+ * Creates the account. No session comes back while the address still has to be confirmed, and the
+ * same happens for an address that already has an account, so callers can't tell the two apart.
+ */
 export async function signUpWithEmail(email: string, password: string, displayName: string) {
-  const { data: authData, error: authError } = await supabase.auth.signUp({
-    email,
+  const { data, error } = await supabase.auth.signUp({
+    email: email.trim(),
     password,
     // A database trigger creates the users row from this (see 00007_fix_signup.sql).
-    options: { data: { display_name: displayName.trim() } },
+    options: { data: { display_name: cleanName(displayName) } },
   });
+  if (error?.code === 'user_already_exists' || error?.code === 'email_exists') return { user: null, session: null };
+  if (error) throw error;
+  return data;
+}
 
-  if (authError) throw authError;
-  if (!authData.user) throw new Error('Sign up succeeded but no user returned');
-
-  // No session yet means the address still has to be confirmed.
-  if (authData.session) {
-    await logInPurchases(authData.user.id).catch((e) => {
-      if (__DEV__) console.warn('[auth] logInPurchases after signUp failed:', e?.message ?? e);
-    });
-  }
-
-  return authData;
+export async function resendConfirmation(email: string) {
+  const { error } = await supabase.auth.resend({ type: 'signup', email: email.trim() });
+  if (error) throw error;
 }
 
 export async function signInWithEmail(email: string, password: string) {
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email,
-    password,
-  });
-
+  const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
   if (error) throw error;
-
-  if (data.user) {
-    await logInPurchases(data.user.id).catch((e) => {
-      if (__DEV__) console.warn('[auth] logInPurchases after signIn failed:', e?.message ?? e);
-    });
-  }
-
   return data;
 }
 
@@ -98,19 +114,12 @@ export async function signInWithGoogle(): Promise<void> {
     const accessToken = hashParams.get('access_token');
     const refreshToken = hashParams.get('refresh_token');
 
-    if (accessToken && refreshToken) {
-      const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
-        access_token: accessToken,
-        refresh_token: refreshToken,
-      });
-      if (sessionError) throw sessionError;
-
-      if (sessionData.user) {
-        await logInPurchases(sessionData.user.id).catch((e) => {
-          if (__DEV__) console.warn('[auth] logInPurchases after Google signIn failed:', e?.message ?? e);
-        });
-      }
-    }
+    if (!accessToken || !refreshToken) throw new Error('Google sign-in returned no session.');
+    const { error: sessionError } = await supabase.auth.setSession({
+      access_token: accessToken,
+      refresh_token: refreshToken,
+    });
+    if (sessionError) throw sessionError;
   }
 }
 
@@ -143,10 +152,9 @@ export async function signInWithApple(): Promise<void> {
   if (!data.user) throw new Error('Apple Sign-In succeeded but no user returned.');
 
   // Apple only returns fullName/email on the FIRST sign-in. Persist immediately.
-  const appleDisplayName = [credential.fullName?.givenName, credential.fullName?.familyName]
-    .filter(Boolean)
-    .join(' ')
-    .trim();
+  const appleDisplayName = cleanName(
+    [credential.fullName?.givenName, credential.fullName?.familyName].filter(Boolean).join(' '),
+  );
 
   const { data: existing } = await supabase
     .from('users')
@@ -155,7 +163,7 @@ export async function signInWithApple(): Promise<void> {
     .maybeSingle();
 
   if (!existing) {
-    const displayName = appleDisplayName || data.user.email?.split('@')[0] || 'Crafter';
+    const displayName = appleDisplayName || 'Crafter';
     const { error: insertError } = await supabase.from('users').insert({
       id: data.user.id,
       email: data.user.email ?? credential.email ?? '',
@@ -171,23 +179,53 @@ export async function signInWithApple(): Promise<void> {
       .update({ display_name: appleDisplayName, portfolio_slug: generateSlug(appleDisplayName) })
       .eq('id', data.user.id);
   }
-
-  await logInPurchases(data.user.id).catch((e) => {
-    if (__DEV__) console.warn('[auth] logInPurchases after Apple signIn failed:', e?.message ?? e);
-  });
 }
 
-export async function resetPassword(email: string) {
-  const { error } = await supabase.auth.resetPasswordForEmail(email);
+/** Emails a 6-digit code. Succeeds whether or not the address has an account. */
+export async function requestPasswordCode(email: string) {
+  const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
   if (error) throw error;
 }
 
+/** Trades the emailed code for a session. The code works once. */
+export async function verifyPasswordCode(email: string, code: string) {
+  const { error } = await supabase.auth.verifyOtp({ type: 'recovery', email: email.trim(), token: code });
+  if (error) throw error;
+}
+
+export async function setNewPassword(password: string) {
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) throw error;
+}
+
+/** The session carried by a password reset link opened in the app, if that is what this link is. */
+export function readRecoveryLink(url: string): { access_token: string; refresh_token: string } | null {
+  if (!url.includes('auth/callback')) return null;
+  const params = new URLSearchParams(url.split('#')[1] ?? '');
+  const access_token = params.get('access_token');
+  const refresh_token = params.get('refresh_token');
+  return params.get('type') === 'recovery' && access_token && refresh_token ? { access_token, refresh_token } : null;
+}
+
+/**
+ * Signs this phone out: first of the account, then of the store. If the account sign-out fails, the
+ * store keeps its user too, so a purchase can never land on a nobody.
+ */
 export async function signOut() {
-  await logOutPurchases().catch((e) => {
-    if (__DEV__) console.warn('[auth] logOutPurchases during signOut failed:', e?.message ?? e);
-  });
-  const { error } = await supabase.auth.signOut();
+  let { error } = await supabase.auth.signOut({ scope: 'local' });
+  if (error) {
+    // The server couldn't be told. With the stored session gone, signing out needs no network.
+    await SecureStore.deleteItemAsync(SESSION_KEY);
+    ({ error } = await supabase.auth.signOut({ scope: 'local' }));
+  }
   if (error) throw error;
+  await logOutPurchases();
+}
+
+/** True only when the server says the signed-in account no longer exists. */
+export async function accountIsGone(): Promise<boolean> {
+  const { error } = await supabase.auth.getUser();
+  return error?.code === 'user_not_found';
 }
 
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024; // 10 MB
