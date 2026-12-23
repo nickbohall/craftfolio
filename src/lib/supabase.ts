@@ -188,23 +188,24 @@ export async function requestPasswordCode(email: string) {
 }
 
 /** Trades the emailed code for a session. The code works once. */
+// Accepting the code signs this phone in before there is a new password. If the app closes in between, the next
+// start signs out again (see AuthProvider), so a reset is never a way in without choosing one.
+const UNFINISHED_RESET = 'craftfolio-unfinished-reset';
+export const isResetUnfinished = async () => !!(await SecureStore.getItemAsync(UNFINISHED_RESET).catch(() => null));
+export const clearUnfinishedReset = () => SecureStore.deleteItemAsync(UNFINISHED_RESET).catch(() => {});
+
 export async function verifyPasswordCode(email: string, code: string) {
+  await SecureStore.setItemAsync(UNFINISHED_RESET, '1').catch(() => {});
   const { error } = await supabase.auth.verifyOtp({ type: 'recovery', email: email.trim(), token: code });
-  if (error) throw error;
+  if (error) {
+    await clearUnfinishedReset();
+    throw error;
+  }
 }
 
 export async function setNewPassword(password: string) {
   const { error } = await supabase.auth.updateUser({ password });
   if (error) throw error;
-}
-
-/** The session carried by a password reset link opened in the app, if that is what this link is. */
-export function readRecoveryLink(url: string): { access_token: string; refresh_token: string } | null {
-  if (!url.includes('auth/callback')) return null;
-  const params = new URLSearchParams(url.split('#')[1] ?? '');
-  const access_token = params.get('access_token');
-  const refresh_token = params.get('refresh_token');
-  return params.get('type') === 'recovery' && access_token && refresh_token ? { access_token, refresh_token } : null;
 }
 
 /**
@@ -244,7 +245,8 @@ async function toUploadableJpeg(uri: string): Promise<string> {
   return (await manipulateAsync(uri, [{ resize }], options)).uri;
 }
 
-export async function uploadProjectPhoto(localUri: string, userId: string): Promise<string> {
+/** `name` makes trying again safe: the same photo keeps its address instead of being stored twice. */
+export async function uploadProjectPhoto(localUri: string, userId: string, name: string = Crypto.randomUUID()): Promise<string> {
   const file = new ExpoFile(await toUploadableJpeg(localUri));
   const arrayBuffer = await file.arrayBuffer();
 
@@ -252,13 +254,15 @@ export async function uploadProjectPhoto(localUri: string, userId: string): Prom
     throw new Error('Photo exceeds 10 MB limit. Please choose a smaller image.');
   }
 
-  const filename = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`;
+  const filename = `${userId}/${name}.jpg`;
 
   const { error } = await supabase.storage
     .from('project-photos')
     .upload(filename, arrayBuffer, { contentType: 'image/jpeg' });
 
-  if (error) throw error;
+  // An earlier try got through and only its reply was lost.
+  const stored = error && ((error as any).statusCode === '409' || /already exists|duplicate/i.test(error.message));
+  if (error && !stored) throw error;
 
   const { data } = supabase.storage
     .from('project-photos')

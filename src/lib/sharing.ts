@@ -21,7 +21,9 @@ function confirmMakePublic(): Promise<boolean> {
 
 /** Share a project's page, making it public first if needed. Returns whether it is public afterwards. */
 export async function shareProject(projectId: string, isPublic: boolean): Promise<boolean> {
-  if (!isPublic) {
+  // It may have been changed on another device since this screen loaded. If that can't be checked, go by the screen.
+  const { data: latest } = await supabase.from('projects').select('is_shareable').eq('id', projectId).maybeSingle();
+  if (!(latest?.is_shareable ?? isPublic)) {
     if (!(await confirmMakePublic())) return false;
     const { data, error } = await supabase.from('projects').update({ is_shareable: true }).eq('id', projectId).select('id');
     if (error || !data?.length) {
@@ -30,7 +32,7 @@ export async function shareProject(projectId: string, isPublic: boolean): Promis
       Alert.alert('Couldn’t share', now.error
         ? 'Check your connection. This project may already be public; open Edit to check.'
         : 'Check your connection and try again.');
-      return now.data?.is_shareable ?? isPublic;
+      return now.data?.is_shareable ?? false;
     }
   }
   const url = `${SITE}/p/${projectId}`;

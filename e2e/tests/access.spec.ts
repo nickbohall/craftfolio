@@ -37,7 +37,7 @@ test('custom crafts are private to whoever added them, and limited', async ({ pa
   const made = await add(a.token, 'Lampwork');
   expect(made.status).toBe(201);
   expect((await add(b.token, 'Lampwork')).status).toBe(201);
-  expect((await add(a.token, 'x'.repeat(41))).status).toBe(400);
+  expect((await add(a.token, 'x'.repeat(101))).status).toBe(400);
   expect((await add(a.token, 'Official', false)).status).toBe(403);
 
   const find = (token: string | null) => api(page, token, 'GET', `craft_types?select=id&id=eq.${made.body[0].id}`);

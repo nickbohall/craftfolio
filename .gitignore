@@ -52,4 +52,4 @@ e2e/.tmp/
 e2e/shots/
 test-results/
 playwright-report/
-e2e/hunt-*/
+e2e/hunt*/

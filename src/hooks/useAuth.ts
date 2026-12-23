@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Session, User } from '@supabase/supabase-js';
-import { hasStoredSession, supabase } from '../lib/supabase';
+import { clearUnfinishedReset, hasStoredSession, isResetUnfinished, supabase } from '../lib/supabase';
 import { generateSlug } from '../lib/slugUtils';
 import { cleanName } from '../lib/validation';
 
@@ -29,15 +29,13 @@ async function loadProfile(user: User): Promise<boolean> {
   if (data.onboarded_at) return false;
 
   // Signed up on v1.0.0, which doesn't record onboarding, and has been using the app since.
-  const { data: projects, error: projectsError } = await supabase.from('projects').select('id').eq('user_id', user.id).limit(1);
-  if (projectsError) throw projectsError;
-  if (!projects.length) return true;
+  const used = await Promise.all((['projects', 'materials'] as const).map((table) => supabase.from(table).select('id').eq('user_id', user.id).limit(1)));
+  const failed = used.find((r) => r.error);
+  if (failed) throw failed.error;
+  if (!used.some((r) => r.data?.length)) return true;
   await supabase.from('users').update({ onboarded_at: new Date().toISOString() }).eq('id', user.id);
   return false;
 }
-
-/** How a password reset is going: 'code' typed in the app, or 'link' opened from an email. */
-type Recovery = 'code' | 'link' | null;
 
 type AuthContextType = {
   user: User | null;
@@ -49,16 +47,13 @@ type AuthContextType = {
   isNewUser: boolean;
   /** Saves the chosen name and finishes onboarding. Throws if it could not be saved. */
   completeOnboarding: (displayName: string) => Promise<void>;
-  recovery: Recovery;
-  /** Signs in from a reset link, to choose a new password. Throws if the link no longer works. */
-  openRecoveryLink: (tokens: { access_token: string; refresh_token: string }) => Promise<void>;
   /** Continues into the app once the new password is saved. */
   finishRecovery: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextType>({
   user: null, session: null, loading: true, offline: false, retry: async () => {}, isNewUser: false,
-  completeOnboarding: async () => {}, recovery: null, openRecoveryLink: async () => {}, finishRecovery: async () => {},
+  completeOnboarding: async () => {}, finishRecovery: async () => {},
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -67,11 +62,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
   const [isNewUser, setIsNewUser] = useState(false);
-  const [recovery, setRecoveryState] = useState<Recovery>(null);
-  const recoveryRef = useRef<Recovery>(null);
+  // True from when a password code is accepted until the new password is saved.
+  const recovering = useRef(false);
   const currentId = useRef<string | null>(null);
-
-  const setRecovery = useCallback((value: Recovery) => { recoveryRef.current = value; setRecoveryState(value); }, []);
 
   const applySession = useCallback((s: Session | null) => {
     setSession(s);
@@ -100,7 +93,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   /** No session could be had. Either nobody is signed in, or we can't reach the server to refresh it. */
   const applyNoSession = useCallback(async () => {
     const stored = await hasStoredSession();
-    if (currentId.current || recoveryRef.current) return;
+    if (currentId.current || recovering.current) return;
     if (stored) {
       setOffline(true);
       setLoading(false);
@@ -108,25 +101,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [applySession]);
 
   useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, s) => {
+    let stopped = false;
+    let unsubscribe = () => {};
+    const listen = () => supabase.auth.onAuthStateChange((event, s) => {
       if (event === 'SIGNED_OUT') {
-        setRecovery(null);
+        recovering.current = false;
+        clearUnfinishedReset();
         applySession(null);
         return;
       }
-      if (event === 'PASSWORD_RECOVERY' && !recoveryRef.current) setRecovery('code');
+      if (event === 'PASSWORD_RECOVERY') recovering.current = true;
       // Until the new password is saved, stay on the reset screen.
-      if (recoveryRef.current) {
+      if (recovering.current) {
         setLoading(false);
         return;
       }
       if (s) applySession(s);
       else applyNoSession();
-    });
+    }).data.subscription;
+    (async () => {
+      if (await isResetUnfinished()) {
+        await withinPatience(supabase.auth.signOut({ scope: 'local' })).catch(() => {});
+        await clearUnfinishedReset();
+      }
+      if (stopped) return;
+      const subscription = listen();
+      unsubscribe = () => subscription.unsubscribe();
+    })();
     // With an expired session and no connection, supabase-js keeps trying for 30 seconds before it answers.
     const timer = setTimeout(applyNoSession, PATIENCE);
-    return () => { clearTimeout(timer); subscription.unsubscribe(); };
-  }, [applySession, applyNoSession, setRecovery]);
+    return () => { stopped = true; clearTimeout(timer); unsubscribe(); };
+  }, [applySession, applyNoSession]);
 
   const retry = useCallback(async () => {
     const s = await withinPatience(supabase.auth.getSession()).then((r) => r.data.session, () => null);
@@ -152,27 +157,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setIsNewUser(false);
   }, [user]);
 
-  const openRecoveryLink = useCallback(async (tokens: { access_token: string; refresh_token: string }) => {
-    // Someone already signed in doesn't need it, and a stranger's link must not switch their account.
-    if (currentId.current || recoveryRef.current || (await hasStoredSession())) return;
-    setRecovery('link');
-    const { error } = await supabase.auth.setSession(tokens);
-    setLoading(false);
-    if (error) {
-      setRecovery(null);
-      throw error;
-    }
-  }, [setRecovery]);
-
   const finishRecovery = useCallback(async () => {
     setLoading(true);
-    setRecovery(null);
+    recovering.current = false;
+    await clearUnfinishedReset();
     await retry();
-  }, [retry, setRecovery]);
+  }, [retry]);
 
   const value = useMemo(
-    () => ({ user, session, loading, offline, retry, isNewUser, completeOnboarding, recovery, openRecoveryLink, finishRecovery }),
-    [user, session, loading, offline, retry, isNewUser, completeOnboarding, recovery, openRecoveryLink, finishRecovery],
+    () => ({ user, session, loading, offline, retry, isNewUser, completeOnboarding, finishRecovery }),
+    [user, session, loading, offline, retry, isNewUser, completeOnboarding, finishRecovery],
   );
   return React.createElement(AuthContext.Provider, { value }, children);
 }

@@ -3,6 +3,9 @@
 
 -- How much this use actually took out of the stash. Null on rows written by app v1.0.0.
 alter table public.project_materials add column stash_deducted numeric;
+-- The part of the amount that was used before the material was counted, so the stash never owed it.
+-- Null while the material isn't counted.
+alter table public.project_materials add column stash_exempt numeric;
 
 -- v1.0.0 changes the amount and the stash itself but doesn't know this column, so what it says would be out of date.
 -- Clearing it here marks the row as a v1.0.0 one again. (set_material_use sets the two in separate steps.)
@@ -28,34 +31,31 @@ language sql immutable set search_path = '' as $$
     else 0 end, 2), 0)
 $$;
 
--- Records the amount used (null clears it) and moves only the difference in or out of the stash. A use from before the
--- material was counted, or one the stash couldn't cover, therefore never hands back more than it took.
--- Returns the material's new stash count and status, and how much of the increase the stash couldn't cover.
+-- Records the amount used (null clears it) and moves the difference in or out of the stash, never handing back more
+-- than this use took. Saving the same amount again does nothing.
+-- Returns the material's new stash count and status, and how much of the amount the stash couldn't cover.
 create function public.set_material_use(p_link uuid, p_quantity text)
 returns table (quantity_in_stash numeric, stash_status text, short numeric)
 language plpgsql set search_path = '' as $$
 declare
   link public.project_materials; m public.materials;
-  old_amount numeric; new_amount numeric; before numeric; taken numeric; missing numeric := 0;
+  old_amount numeric; before numeric; exempt numeric; wanted numeric; taken numeric := 0; missing numeric := 0;
 begin
   select * into link from public.project_materials where id = p_link for update;
   if not found then raise exception 'not found' using errcode = 'P0002'; end if;
   select * into m from public.materials where id = link.material_id for update;
   if link.quantity_used is distinct from p_quantity then
     old_amount := public.stash_amount(link.quantity_used, m);
-    new_amount := public.stash_amount(p_quantity, m);
     -- v1.0.0 didn't record what it took: assume the typed amount, unless the stash ran out and it may have been less.
     before := coalesce(link.stash_deducted, case when m.quantity_in_stash > 0 then old_amount else 0 end);
-    if m.quantity_in_stash is null or m.material_type in ('needle', 'hook') then
-      taken := 0;
-    elsif new_amount > old_amount then
-      taken := before + least(new_amount - old_amount, m.quantity_in_stash);
-      missing := new_amount - old_amount - (taken - before);
-    else
-      taken := least(before, new_amount);
+    if m.quantity_in_stash is not null and coalesce(m.material_type, '') not in ('needle', 'hook') then
+      exempt := case when link.stash_deducted is null then old_amount - before else coalesce(link.stash_exempt, old_amount) end;
+      wanted := greatest(public.stash_amount(p_quantity, m) - exempt, 0);
+      taken := least(wanted, m.quantity_in_stash + before);
+      missing := wanted - taken;
     end if;
     update public.project_materials set quantity_used = p_quantity where id = p_link;
-    update public.project_materials set stash_deducted = taken where id = p_link;
+    update public.project_materials set stash_deducted = taken, stash_exempt = exempt where id = p_link;
     if m.quantity_in_stash is not null and taken <> before then
       update public.materials mt set
         quantity_in_stash = round(mt.quantity_in_stash + before - taken, 2),
@@ -74,7 +74,7 @@ end $$;
 create function public.use_material(p_project uuid, p_material uuid, p_quantity text default null, p_link uuid default gen_random_uuid()) returns uuid
 language plpgsql set search_path = '' as $$
 begin
-  insert into public.project_materials (id, project_id, material_id, stash_deducted) values (p_link, p_project, p_material, 0) on conflict (id) do nothing;
+  insert into public.project_materials (id, project_id, material_id, stash_deducted, stash_exempt) values (p_link, p_project, p_material, 0, 0) on conflict (id) do nothing;
   if found then perform public.set_material_use(p_link, p_quantity); end if;
   return p_link;
 end $$;

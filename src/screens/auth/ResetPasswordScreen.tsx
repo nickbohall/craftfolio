@@ -7,9 +7,9 @@ import { validateNewPassword } from '../../lib/validation';
 import { AuthLayout, Notice } from './AuthLayout';
 import { PasswordField } from './PasswordField';
 
-/** The emailed code plus a new password. Opened from a reset link, it only needs the password. */
+/** The emailed code plus a new password. */
 export default function ResetPasswordScreen({ navigation, route }: any) {
-  const email: string | undefined = route.params?.email;
+  const email: string = route.params.email;
   const { finishRecovery } = useAuth();
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
@@ -17,8 +17,10 @@ export default function ResetPasswordScreen({ navigation, route }: any) {
   const [resent, setResent] = useState(false);
   const [loading, setLoading] = useState(false);
   // A code works once, so after it is accepted only the password can still need another try.
-  const [verified, setVerified] = useState(!email);
-  const abandoned = useRef(!email);
+  const [verified, setVerified] = useState(false);
+  const abandoned = useRef(false);
+  // The password whose save got no reply: it may have been saved.
+  const unsure = useRef<string | null>(null);
 
   // Leaving after the code was accepted, without a new password, must not leave them half signed in.
   useEffect(() => () => { if (abandoned.current) signOut().catch(() => {}); }, []);
@@ -32,11 +34,15 @@ export default function ResetPasswordScreen({ navigation, route }: any) {
     setLoading(true);
     try {
       if (!verified) {
-        await verifyPasswordCode(email!, code);
+        await verifyPasswordCode(email, code);
         abandoned.current = true;
         setVerified(true);
       }
-      await setNewPassword(password);
+      await setNewPassword(password).catch((e) => {
+        if (e?.code === 'same_password' && unsure.current === password) return;
+        unsure.current = e?.code ? null : password;
+        throw e;
+      });
     } catch (e) {
       setError(authMessage(e));
       setLoading(false);
@@ -51,7 +57,7 @@ export default function ResetPasswordScreen({ navigation, route }: any) {
     setError('');
     setResent(false);
     try {
-      await requestPasswordCode(email!);
+      await requestPasswordCode(email);
       setCode('');
       setResent(true);
     } catch (e) {
@@ -62,8 +68,8 @@ export default function ResetPasswordScreen({ navigation, route }: any) {
   return (
     <AuthLayout
       title={verified ? 'Choose a new password' : 'Check your email'}
-      text={verified ? 'Pick one you don’t use anywhere else.' : `If ${email} has an account, a 6-digit code is on its way.`}
-      onBack={() => (email ? navigation.goBack() : signOut().catch(() => setError('Couldn’t go back. Please try again.')))}
+      text={verified ? `This is for ${email}. Pick one you don’t use anywhere else.` : `If ${email} has an account, a 6-digit code is on its way.`}
+      onBack={() => navigation.goBack()}
     >
       <Notice text={error} />
       {resent && <Notice good text="Sent. Use the code in the newest email." />}

@@ -153,21 +153,50 @@ test('leaving a reset after the code was accepted signs out again', async ({ pag
   await signedOut(page);
 });
 
-test('a reset link opened in the app asks for a new password; other links and signed-in people are left alone', async ({ page }) => {
-  const [a, b] = [await control(page, 'user', { projects: 1 }), await control(page, 'user', { name: 'Someone Else' })];
-  const link = async (who: object, type: string) => { const s = await sessionTokens(page, who); return `/auth/callback#access_token=${s.access_token}&refresh_token=${s.refresh_token}&type=${type}`; };
-  await page.goto(await link(a, 'signup'));
-  await signedOut(page);
-  await page.goto('about:blank');
-  await page.goto(await link(a, 'recovery'));
-  await expect(page.getByText('Choose a new password')).toBeVisible();
-  await page.getByPlaceholder('At least 8 characters').fill('from-the-link');
+test('closing the app in the middle of a reset does not leave it signed in', async ({ page }) => {
+  const a = await control(page, 'user', { projects: 1 });
+  await page.goto('/');
+  await button(page, 'Forgot password?').click();
+  await page.getByPlaceholder('Your email address').last().fill(a.email);
+  await button(page, 'Email me a code').click();
+  await page.getByPlaceholder('6-digit code').fill((await control(page, 'recovery-code', { email: a.email })).code);
+  await page.getByPlaceholder('At least 8 characters').fill(a.password);
   await button(page, 'Save new password').click();
-  await button(page, 'OK').click();
+  await expect(page.getByText('Choose a new password')).toBeVisible();
+  await page.reload();
+  await signedOut(page);
+  // A normal sign-in afterwards sticks.
+  await fillSignIn(page, a);
   await expect(page.getByText('Granny square blanket')).toBeVisible();
-  await page.goto('about:blank');
-  await page.goto(await link(b, 'recovery'));
+  await page.reload();
   await expect(page.getByText('Granny square blanket')).toBeVisible();
+});
+
+test('a new password whose reply was lost can be saved again', async ({ page }) => {
+  const a = await control(page, 'user', { projects: 1 });
+  await page.goto('/');
+  await button(page, 'Forgot password?').click();
+  await page.getByPlaceholder('Your email address').last().fill(a.email);
+  await button(page, 'Email me a code').click();
+  await page.getByPlaceholder('6-digit code').fill((await control(page, 'recovery-code', { email: a.email })).code);
+  await page.getByPlaceholder('At least 8 characters').fill('brand-new-pass');
+  let lost = false;
+  await page.route('**/auth/v1/user*', async (route) => {
+    if (route.request().method() !== 'PUT' || lost) return route.fallback();
+    lost = true;
+    await route.fetch();
+    await route.abort();
+  });
+  await button(page, 'Save new password').click();
+  await expect(page.getByText(/Couldn’t connect/)).toBeVisible();
+  await button(page, 'Save new password').click();
+  await expect(dialog(page)).toContainText('Password changed');
+});
+
+test('a link carrying someone else’s session is ignored', async ({ page }) => {
+  const s = await sessionTokens(page, await control(page, 'user', { projects: 1 }));
+  await page.goto(`/auth/callback#access_token=${s.access_token}&refresh_token=${s.refresh_token}&type=recovery`);
+  await signedOut(page);
 });
 
 test('spaces around the email don’t stop a sign-in, and a wrong password says what to do', async ({ page }) => {
@@ -285,8 +314,8 @@ test('adding a project waits for the Pro check, and still stops free accounts at
   await signIn(page, paid);
   await button(page, 'Add project').click();
   await page.waitForTimeout(500);
-  await expect(page.getByText('Keep everything you make')).toHaveCount(0);
-  await expect(page.getByText('Keep everything you make').or(button(page, 'Add project'))).toHaveCount(0, { timeout: 8000 });
+  await expect(page.getByText('You’ve filled your 3 free projects')).toHaveCount(0);
+  await expect(page.getByText('You’ve filled your 3 free projects').or(button(page, 'Add project'))).toHaveCount(0, { timeout: 8000 });
   await page.unrouteAll();
   await page.goto('/');
   await profileTab(page);
@@ -294,7 +323,7 @@ test('adding a project waits for the Pro check, and still stops free accounts at
   await signedOut(page);
   await start(page, { projects: 3 });
   await button(page, 'Add project').click();
-  await expect(page.getByText('Keep everything you make')).toBeVisible();
+  await expect(page.getByText('You’ve filled your 3 free projects')).toBeVisible();
 });
 
 test('deleting an account when the reply is lost, and when it really failed', async ({ page }) => {

@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
-import * as Linking from 'expo-linking';
 import { useFonts } from 'expo-font';
 import { Fredoka_500Medium } from '@expo-google-fonts/fredoka/500Medium';
 import { Fredoka_600SemiBold } from '@expo-google-fonts/fredoka/600SemiBold';
@@ -14,7 +13,6 @@ import { Figtree_600SemiBold } from '@expo-google-fonts/figtree/600SemiBold';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EmptyState } from './src/components/ui';
 import { useAuth, AuthProvider } from './src/hooks/useAuth';
-import { readRecoveryLink } from './src/lib/supabase';
 import { PremiumProvider } from './src/hooks/usePremium';
 import { track } from './src/lib/analytics';
 import { Colors } from './src/constants/colors';
@@ -93,24 +91,13 @@ export default function App() {
 }
 
 function AppContent() {
-  const { session, loading, offline, retry, isNewUser, recovery, openRecoveryLink } = useAuth();
+  const { session, loading, offline, retry, isNewUser } = useAuth();
   const userId = session?.user.id;
   const [fontsLoaded, fontError] = useFonts({ Fredoka_500Medium, Fredoka_600SemiBold, Figtree_400Regular, Figtree_500Medium, Figtree_600SemiBold });
 
   useEffect(() => {
     if (!loading && userId) track('app_open');
   }, [loading, userId]);
-
-  useEffect(() => {
-    const open = (url: string | null) => {
-      const tokens = url && readRecoveryLink(url);
-      if (!tokens) return;
-      openRecoveryLink(tokens).catch(() => Alert.alert('That link no longer works', 'Tap “Forgot password?” and we’ll email you a code instead.'));
-    };
-    Linking.getInitialURL().then(open).catch(() => {});
-    const subscription = Linking.addEventListener('url', (event) => open(event.url));
-    return () => subscription.remove();
-  }, [openRecoveryLink]);
 
   // If a font can't load, carry on with the system font.
   if (loading || (!fontsLoaded && !fontError)) {
@@ -133,9 +120,7 @@ function AppContent() {
   return (
     <NavigationContainer>
       <Stack.Navigator screenOptions={{ headerShown: false }}>
-        {recovery === 'link' ? (
-          <Stack.Screen name="ResetPassword" component={ResetPasswordScreen} />
-        ) : !session ? (
+        {!session ? (
           <>
             <Stack.Screen name="SignIn" component={SignInScreen} />
             <Stack.Screen name="SignUp" component={SignUpScreen} />
