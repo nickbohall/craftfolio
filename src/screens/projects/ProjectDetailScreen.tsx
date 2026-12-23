@@ -372,7 +372,8 @@ export default function ProjectDetailScreen() {
   if (!project) {
     return (
       <View style={styles.centered}>
-        <EmptyState title="Can’t open this project" text="It may have been deleted, or you might be offline." action="Go back" onAction={() => navigation.goBack()} />
+        <EmptyState title="Can’t open this project" text="It may have been deleted, or you might be offline." action="Try again" onAction={() => { setLoading(true); fetchData(); }} />
+        <Button label="Go back" kind="link" onPress={() => navigation.goBack()} style={{ marginBottom: 80 }} />
       </View>
     );
   }
@@ -417,7 +418,9 @@ export default function ProjectDetailScreen() {
           )}
           {photos.length > 1 && (
             <View style={styles.dots} pointerEvents="none">
-              {photos.map((photo, i) => <View key={photo.id} style={[styles.dot, i === activePhotoIndex && styles.dotActive]} />)}
+              {photos.length <= 8
+                ? photos.map((photo, i) => <View key={photo.id} style={[styles.dot, i === activePhotoIndex && styles.dotActive]} />)
+                : <Text style={styles.photoCount}>{activePhotoIndex + 1} of {photos.length}</Text>}
             </View>
           )}
           <TouchableOpacity style={styles.editPhotos} onPress={() => navigation.navigate('EditPhotos', { projectId })} accessibilityRole="button">
@@ -559,6 +562,7 @@ const styles = StyleSheet.create({
   noPhotoMascot: { width: 130, height: 130, opacity: 0.6 },
   dots: { position: 'absolute', left: GUTTER, bottom: 26, flexDirection: 'row', gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#FFFFFF99' },
+  photoCount: { fontFamily: Fonts.bodyBold, fontSize: 14, color: Colors.white, backgroundColor: '#33251F99', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 11, overflow: 'hidden' },
   dotActive: { width: 22, backgroundColor: Colors.white },
   editPhotos: {
     position: 'absolute', right: GUTTER - 4, bottom: 14, minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14,

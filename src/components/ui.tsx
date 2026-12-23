@@ -302,7 +302,7 @@ const styles = StyleSheet.create({
   tagText: { fontFamily: Fonts.bodyBold, fontSize: 13, lineHeight: 17 },
 
   giftWrap: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', maxWidth: '100%', transform: [{ rotate: '-2deg' }] },
-  giftString: { width: 24, height: 2, marginRight: -13, zIndex: 1, borderRadius: 1, backgroundColor: Colors.warning, transform: [{ rotate: '14deg' }] },
+  giftString: { width: 34, height: 2, marginLeft: -GUTTER, marginRight: -14, zIndex: 1, borderRadius: 1, backgroundColor: Colors.warning, transform: [{ rotate: '14deg' }] },
   giftTag: {
     flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: 12, paddingLeft: 12, paddingRight: 20, paddingVertical: 12, backgroundColor: Colors.primaryLight,
     borderTopLeftRadius: 24, borderBottomLeftRadius: 24, borderTopRightRadius: 8, borderBottomRightRadius: 8,

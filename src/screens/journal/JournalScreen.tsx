@@ -11,6 +11,7 @@ import { Fonts, GUTTER, Radius, Space, Typography } from '../../constants/typogr
 import { AddButton, Chip, EmptyState, OptionRow, STATUS, Sheet, TabHeader, Tag } from '../../components/ui';
 import { supabase } from '../../lib/supabase';
 import { FREE_PROJECT_LIMIT } from '../../lib/plan';
+import { toDateString } from '../../lib/forms';
 import { useAuth } from '../../hooks/useAuth';
 import { usePremium } from '../../hooks/usePremium';
 import { JournalSkeleton } from '../../components/SkeletonCards';
@@ -58,6 +59,7 @@ export default function JournalScreen() {
   const cardWidth = (width - GUTTER * 2 - CARD_GAP) / 2;
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   // Search + filter + sort state
@@ -80,13 +82,15 @@ export default function JournalScreen() {
   const fetchProjects = useCallback(async () => {
     if (!user) return;
 
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('projects')
       .select('id, title, status, created_at, date_completed, made_for, craft_types(name), project_photos(storage_url, is_cover, sort_order)')
       .eq('user_id', user.id)
       .order('created_at', { ascending: false });
 
-    setProjects((data as Project[]) ?? []);
+    // Keep what is already on screen when a refresh fails.
+    setLoadFailed(!!error);
+    if (data) setProjects(data as unknown as Project[]);
     setLoading(false);
     setRefreshing(false);
   }, [user]);
@@ -112,6 +116,10 @@ export default function JournalScreen() {
     return [...new Set(values)].sort();
   }, [projects]);
 
+  // A filter whose last project was renamed or deleted no longer applies.
+  if (filterCraft && !craftTypes.includes(filterCraft)) setFilterCraft(null);
+  if (filterMadeFor && !madeForValues.includes(filterMadeFor)) setFilterMadeFor(null);
+
   // Apply search, filters, and sorting (always newest first)
   const filteredProjects = useMemo(() => {
     let result = [...projects];
@@ -136,9 +144,9 @@ export default function JournalScreen() {
     }
 
     result.sort((a, b) => {
-      const dateA = a.date_completed ?? a.created_at;
-      const dateB = b.date_completed ?? b.created_at;
-      return sortNewestFirst ? dateB.localeCompare(dateA) : dateA.localeCompare(dateB);
+      const day = (p: Project) => p.date_completed ?? toDateString(new Date(p.created_at));
+      const order = day(a).localeCompare(day(b)) || a.created_at.localeCompare(b.created_at);
+      return sortNewestFirst ? -order : order;
     });
 
     return result;
@@ -160,6 +168,15 @@ export default function JournalScreen() {
       <View style={styles.container}>
         <TabHeader title="Journal" />
         <JournalSkeleton />
+      </View>
+    );
+  }
+
+  if (loadFailed && projects.length === 0) {
+    return (
+      <View style={styles.container}>
+        <TabHeader title="Journal" />
+        <EmptyState title="Couldn’t load your journal" text="Check your connection. Your projects are safe." action="Try again" onAction={() => { setLoading(true); fetchProjects(); }} />
       </View>
     );
   }

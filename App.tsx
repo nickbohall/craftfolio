@@ -72,9 +72,7 @@ function TabNavigator() {
         tabBarActiveTintColor: Colors.primary,
         tabBarInactiveTintColor: Colors.textTertiary,
         tabBarLabelStyle: { fontFamily: Fonts.bodyBold, fontSize: 12, lineHeight: 16 },
-        tabBarIconStyle: { height: 26, flex: 0 },
-        tabBarItemStyle: { height: 52, paddingVertical: 2 },
-        tabBarStyle: { height: 60 + insets.bottom, paddingTop: 4, paddingBottom: insets.bottom, backgroundColor: Colors.surface, borderTopColor: Colors.border, borderTopWidth: 1 },
+        tabBarStyle: { height: 66 + insets.bottom, paddingTop: 4, paddingBottom: insets.bottom, backgroundColor: Colors.surface, borderTopColor: Colors.border, borderTopWidth: 1 },
         tabBarIcon: ({ focused, color }) => {
           const icon = TAB_ICONS[route.name as keyof typeof TAB_ICONS];
           return <Ionicons name={focused ? icon : `${icon}-outline`} size={24} color={color} />;
