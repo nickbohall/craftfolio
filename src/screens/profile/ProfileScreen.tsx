@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useRef } from 'react';
-import { View, Text, Image, TouchableOpacity, Share, Alert, StyleSheet, ActivityIndicator, TextInput } from 'react-native';
+import { View, Text, Image, TouchableOpacity, Alert, StyleSheet, ActivityIndicator, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -7,8 +7,8 @@ import { Colors } from '../../constants/colors';
 import { supabase, signOut } from '../../lib/supabase';
 import { useAuth } from '../../hooks/useAuth';
 import { usePremium } from '../../hooks/usePremium';
-import { generateSlug } from '../../lib/slugUtils';
-import { APP_VERSION, track } from '../../lib/analytics';
+import { sharePortfolio } from '../../lib/sharing';
+import { APP_VERSION } from '../../lib/analytics';
 
 export default function ProfileScreen() {
   const { user } = useAuth();
@@ -49,14 +49,14 @@ export default function ProfileScreen() {
       return;
     }
     setSavingName(true);
-    const slug = generateSlug(trimmed);
-    await supabase
-      .from('users')
-      .update({ display_name: trimmed, portfolio_slug: slug })
-      .eq('id', user.id);
-    setDisplayName(trimmed);
-    setPortfolioSlug(slug);
+    // The portfolio address stays the same, so links people already shared keep working.
+    const { error } = await supabase.from('users').update({ display_name: trimmed }).eq('id', user.id);
     setSavingName(false);
+    if (error) {
+      Alert.alert('Could not save your name', 'Check your connection and try again.');
+      return;
+    }
+    setDisplayName(trimmed);
     setEditingName(false);
   }
 
@@ -99,14 +99,7 @@ export default function ProfileScreen() {
   }
 
   function handleSharePortfolio() {
-    if (!isPremium) {
-      navigation.navigate('Upgrade');
-      return;
-    }
-    const slug = portfolioSlug ?? user?.id;
-    const url = `https://getcraftfolio.com/u/${slug}`;
-    track('portfolio_shared');
-    Share.share({ message: `Check out my craft portfolio: ${url}`, url });
+    if (user) sharePortfolio(user.id, portfolioSlug);
   }
 
   return (

@@ -1,3 +1,4 @@
+import { Colors } from '../../constants/colors';
 import { getMaterialBadgeColors, MATERIAL_TYPE_COLORS } from '../../lib/materialColors';
 
 describe('getMaterialBadgeColors', () => {
@@ -28,12 +29,12 @@ describe('getMaterialBadgeColors', () => {
 
   it('returns fallback colors for unknown material type', () => {
     const colors = getMaterialBadgeColors('sparkles');
-    expect(colors).toEqual({ bg: '#F5F2EE', text: '#6B6B6B' });
+    expect(colors).toEqual({ bg: Colors.surfaceElevated, text: Colors.textSecondary });
   });
 
   it('returns fallback colors for null', () => {
     const colors = getMaterialBadgeColors(null);
-    expect(colors).toEqual({ bg: '#F5F2EE', text: '#6B6B6B' });
+    expect(colors).toEqual({ bg: Colors.surfaceElevated, text: Colors.textSecondary });
   });
 });
 

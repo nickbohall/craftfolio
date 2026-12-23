@@ -31,4 +31,4 @@ insert into craft_types (name, is_custom) values
   ('Dyeing', false),
   ('Spinning', false),
   ('Polymer Clay', false)
-on conflict (name) do nothing;
+on conflict (name, created_by) do nothing;

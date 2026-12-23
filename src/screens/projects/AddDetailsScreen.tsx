@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
+  Alert,
   Text,
   TextInput,
   TouchableOpacity,
@@ -17,7 +18,6 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { Colors } from '../../constants/colors';
 import { supabase, uploadProjectPhoto } from '../../lib/supabase';
 import { useAuth } from '../../hooks/useAuth';
-import { usePremium } from '../../hooks/usePremium';
 import { getMaterialDisplayName } from '../../lib/materialUtils';
 import { getMaterialBadgeColors } from '../../lib/materialColors';
 import { validateProjectDetails } from '../../lib/validation';
@@ -40,7 +40,6 @@ type Props = NativeStackScreenProps<RootStackParamList, 'AddDetails'>;
 export default function AddDetailsScreen({ route, navigation }: Props) {
   const { photos } = route.params;
   const { user } = useAuth();
-  const { isPremium } = usePremium();
 
   const STATUS_OPTIONS = [
     { value: 'not_started', label: 'Not Started' },
@@ -112,6 +111,9 @@ export default function AddDetailsScreen({ route, navigation }: Props) {
     if (data) {
       setCraftTypes((prev) => [...prev, data as CraftType].sort((a, b) => a.name.localeCompare(b.name)));
       setSelectedCraftType(data as CraftType);
+    } else if (insertError) {
+      Alert.alert('Could not add that craft', 'Check your connection and try again.');
+      return;
     }
     setCustomCraftName('');
     setPickerVisible(false);
@@ -372,6 +374,7 @@ export default function AddDetailsScreen({ route, navigation }: Props) {
               <TextInput
                 style={styles.customCraftInput}
                 value={customCraftName}
+                maxLength={40}
                 onChangeText={setCustomCraftName}
                 placeholder="Other — type your own"
                 placeholderTextColor={Colors.textTertiary}
@@ -515,33 +518,20 @@ export default function AddDetailsScreen({ route, navigation }: Props) {
 
       {/* Visibility Toggle */}
       <Text style={styles.label}>Visibility</Text>
-      {isPremium ? (
-        <View style={styles.shareRow}>
-          <View>
-            <Text style={styles.shareLabel}>{isShareable ? 'Public' : 'Private'}</Text>
-            <Text style={styles.shareHint}>
-              {isShareable ? 'Visible on your portfolio' : 'Only you can see this'}
-            </Text>
-          </View>
-          <Switch
-            value={isShareable}
-            onValueChange={setIsShareable}
-            trackColor={{ false: Colors.border, true: Colors.primary }}
-            thumbColor={Colors.white}
-          />
+      <View style={styles.shareRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.shareLabel}>{isShareable ? 'Public' : 'Private'}</Text>
+          <Text style={styles.shareHint}>
+            {isShareable ? 'Anyone with the link can see the photos, notes, materials and who it was made for' : 'Only you can see this'}
+          </Text>
         </View>
-      ) : (
-        <TouchableOpacity
-          style={styles.shareLockedRow}
-          onPress={() => navigation.navigate('Upgrade')}
-        >
-          <View>
-            <Text style={styles.shareLabel}>Private</Text>
-            <Text style={styles.shareHint}>Upgrade to make projects public</Text>
-          </View>
-          <Text style={styles.lockedText}>Upgrade</Text>
-        </TouchableOpacity>
-      )}
+        <Switch
+          value={isShareable}
+          onValueChange={setIsShareable}
+          trackColor={{ false: Colors.border, true: Colors.primary }}
+          thumbColor={Colors.white}
+        />
+      </View>
 
       {/* Error */}
       {error && <Text style={styles.error}>{error}</Text>}

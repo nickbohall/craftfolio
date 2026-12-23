@@ -246,7 +246,7 @@ async function handleRest(table: string, url: URL, req: IncomingMessage, body: a
   }
   const inner = sql.startsWith('with ') ? sql.replace(/ select (?=[^]*$)/, ' select ') : sql;
   const wrapped = sql.startsWith('with ')
-    ? inner.replace(/\) select ([^]*) from r$/, (_m, c) => `) select coalesce(json_agg(z), '[]')::text as j, count(*)::int as n from (select ${c} from r) z`)
+    ? inner.replace(/returning r\.\*\) select ([^]*) from r$/, (_m, c) => `returning r.*) select coalesce(json_agg(z), '[]')::text as j, count(*)::int as n from (select ${c} from r) z`)
     : `select coalesce(json_agg(z), '[]')::text as j, count(*)::int as n from (${inner}) z`;
   const [{ j, n }] = await asCaller(claims, wrapped);
   if (String(req.headers.accept ?? '').includes('vnd.pgrst.object')) {

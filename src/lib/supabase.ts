@@ -5,6 +5,7 @@ import * as AuthSession from 'expo-auth-session';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Crypto from 'expo-crypto';
 import { File as ExpoFile } from 'expo-file-system';
+import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import type { Database } from '../types/database';
 import { logInPurchases, logOutPurchases } from './revenuecat';
 
@@ -191,8 +192,22 @@ export async function signOut() {
 
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024; // 10 MB
 
+const MAX_PHOTO_SIDE = 2000;
+
+/**
+ * Always re-encode: library photos can be HEIC (most browsers can't show it) and carry the
+ * location they were taken at, and these files are public.
+ */
+async function toUploadableJpeg(uri: string): Promise<string> {
+  const options = { compress: 0.85, format: SaveFormat.JPEG };
+  const full = await manipulateAsync(uri, [], options);
+  if (Math.max(full.width, full.height) <= MAX_PHOTO_SIDE) return full.uri;
+  const resize = full.width >= full.height ? { width: MAX_PHOTO_SIDE } : { height: MAX_PHOTO_SIDE };
+  return (await manipulateAsync(uri, [{ resize }], options)).uri;
+}
+
 export async function uploadProjectPhoto(localUri: string, userId: string): Promise<string> {
-  const file = new ExpoFile(localUri);
+  const file = new ExpoFile(await toUploadableJpeg(localUri));
   const arrayBuffer = await file.arrayBuffer();
 
   if (arrayBuffer.byteLength > MAX_PHOTO_BYTES) {
