@@ -1,6 +1,6 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, Image, TextInput, TouchableOpacity, FlatList, ScrollView, StyleSheet, RefreshControl, useWindowDimensions,
+  View, Text, TextInput, TouchableOpacity, ScrollView, SectionList, StyleSheet, RefreshControl,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -8,40 +8,29 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Colors } from '../../constants/colors';
 import { Fonts, GUTTER, Radius, Space, Typography } from '../../constants/typography';
-import { AddButton, Chip, EmptyState, OptionRow, STATUS, Sheet, TabHeader, Tag } from '../../components/ui';
+import { AddButton, Chip, EmptyState, OptionRow, STATUS, Sheet, TabHeader } from '../../components/ui';
 import { supabase } from '../../lib/supabase';
 import { FREE_PROJECT_LIMIT } from '../../lib/plan';
-import { toDateString } from '../../lib/forms';
+import { listPeople, personKey } from '../../lib/people';
 import { useAuth } from '../../hooks/useAuth';
 import { usePremium } from '../../hooks/usePremium';
 import { JournalSkeleton } from '../../components/SkeletonCards';
+import { CardRow, YearHeading } from '../../components/journal/ProjectCard';
+import { PROJECT_COLUMNS, groupByYear, matchesProject, projectYear, sortProjects } from '../../components/journal/projects';
+import type { JournalProject } from '../../components/journal/projects';
 
 const mascotHappy = require('../../../assets/images/mascot-happy.png');
-const mascotIcon = require('../../../assets/images/mascot-icon.png');
 
 type RootStackParamList = {
   Tabs: undefined;
   AddPhotos: undefined;
   ProjectDetail: { projectId: string };
-  Upgrade: undefined;
-};
-
-type Project = {
-  id: string;
-  title: string;
-  status: string;
-  created_at: string;
-  date_completed: string | null;
-  made_for: string | null;
-  craft_types: { name: string } | null;
-  project_photos: { storage_url: string; is_cover: boolean; sort_order: number }[];
+  Upgrade: { reason?: 'limit' } | undefined;
 };
 
 type StatusFilter = 'all' | 'not_started' | 'in_progress' | 'completed' | 'abandoned';
 
 type ActiveModal = 'status' | 'craft' | 'madeFor' | null;
-
-const CARD_GAP = 14;
 
 const STATUS_LABELS: Record<StatusFilter, string> = {
   all: 'Any status',
@@ -53,11 +42,9 @@ const STATUS_LABELS: Record<StatusFilter, string> = {
 
 export default function JournalScreen() {
   const { user } = useAuth();
-  const { whenReady } = usePremium();
+  const { isPremium, loading: checkingPro, whenReady } = usePremium();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { width } = useWindowDimensions();
-  const cardWidth = (width - GUTTER * 2 - CARD_GAP) / 2;
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [projects, setProjects] = useState<JournalProject[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -67,28 +54,34 @@ export default function JournalScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState<StatusFilter>('all');
   const [filterCraft, setFilterCraft] = useState<string | null>(null);
-  const [filterMadeFor, setFilterMadeFor] = useState<string | null>(null);
+  const [filterPerson, setFilterPerson] = useState<string | null>(null); // a personKey
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
 
   async function handleAddProject() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     const allowed = projects.length < FREE_PROJECT_LIMIT || (await whenReady());
     // The Pro check can take a moment; do nothing if they have moved on.
-    if (navigation.isFocused()) navigation.navigate(allowed ? 'AddPhotos' : 'Upgrade');
+    if (navigation.isFocused()) {
+      if (allowed) navigation.navigate('AddPhotos');
+      else navigation.navigate('Upgrade', { reason: 'limit' });
+    }
   }
 
+  const latest = useRef(0);
   const fetchProjects = useCallback(async () => {
     if (!user) return;
+    const request = ++latest.current;
 
     const { data, error } = await supabase
       .from('projects')
-      .select('id, title, status, created_at, date_completed, made_for, craft_types(name), project_photos(storage_url, is_cover, sort_order)')
+      .select(PROJECT_COLUMNS)
       .eq('user_id', user.id)
       .order('created_at', { ascending: false });
 
+    if (request !== latest.current) return;
     // Keep what is already on screen when a refresh fails.
     setLoadFailed(!!error);
-    if (data) setProjects(data as unknown as Project[]);
+    if (data) setProjects(data as unknown as JournalProject[]);
     setLoading(false);
     setRefreshing(false);
   }, [user]);
@@ -107,54 +100,25 @@ export default function JournalScreen() {
     return [...new Set(names)].sort();
   }, [projects]);
 
-  const madeForValues = useMemo(() => {
-    const values = projects
-      .map((p) => p.made_for)
-      .filter((v): v is string => !!v && v.trim().length > 0);
-    return [...new Set(values)].sort();
-  }, [projects]);
+  const people = useMemo(() => listPeople(projects.map((p) => p.made_for)), [projects]);
+  const person = people.find((p) => p.key === filterPerson);
+  const severalYears = useMemo(() => new Set(projects.map(projectYear)).size > 1, [projects]);
 
   // A filter whose last project was renamed or deleted no longer applies.
   if (filterCraft && !craftTypes.includes(filterCraft)) setFilterCraft(null);
-  if (filterMadeFor && !madeForValues.includes(filterMadeFor)) setFilterMadeFor(null);
+  if (filterPerson && !person) setFilterPerson(null);
 
-  // Apply search, filters, and sorting (always newest first)
-  const filteredProjects = useMemo(() => {
-    let result = [...projects];
+  const sections = useMemo(() => {
+    const query = searchQuery.trim();
+    const shown = projects.filter((p) =>
+      (!query || matchesProject(p, query)) &&
+      (filterStatus === 'all' || p.status === filterStatus) &&
+      (!filterCraft || p.craft_types?.name === filterCraft) &&
+      (!filterPerson || personKey(p.made_for) === filterPerson));
+    return groupByYear(sortProjects(shown, sortNewestFirst));
+  }, [projects, searchQuery, sortNewestFirst, filterStatus, filterCraft, filterPerson]);
 
-    const q = searchQuery.trim().toLowerCase();
-    if (q) {
-      result = result.filter((p) =>
-        p.title.toLowerCase().includes(q) ||
-        (p.craft_types?.name?.toLowerCase().includes(q)) ||
-        (p.made_for?.toLowerCase().includes(q))
-      );
-    }
-
-    if (filterStatus !== 'all') {
-      result = result.filter((p) => p.status === filterStatus);
-    }
-    if (filterCraft) {
-      result = result.filter((p) => p.craft_types?.name === filterCraft);
-    }
-    if (filterMadeFor) {
-      result = result.filter((p) => p.made_for === filterMadeFor);
-    }
-
-    result.sort((a, b) => {
-      const day = (p: Project) => p.date_completed ?? toDateString(new Date(p.created_at));
-      const order = day(a).localeCompare(day(b)) || a.created_at.localeCompare(b.created_at);
-      return sortNewestFirst ? -order : order;
-    });
-
-    return result;
-  }, [projects, searchQuery, sortNewestFirst, filterStatus, filterCraft, filterMadeFor]);
-
-  function getCoverUrl(photos: Project['project_photos']): string | null {
-    if (!photos || photos.length === 0) return null;
-    const cover = photos.find((p) => p.is_cover);
-    return cover?.storage_url ?? photos[0]?.storage_url ?? null;
-  }
+  const openProject = useCallback((projectId: string) => navigation.navigate('ProjectDetail', { projectId }), [navigation]);
 
   function handleRefresh() {
     setRefreshing(true);
@@ -195,8 +159,11 @@ export default function JournalScreen() {
   }
 
   const closeSheet = () => setActiveModal(null);
-  const filtering = filterStatus !== 'all' || !!filterCraft || !!filterMadeFor || !!searchQuery.trim();
-  const clearFilters = () => { setFilterStatus('all'); setFilterCraft(null); setFilterMadeFor(null); setSearchQuery(''); };
+  const filtering = filterStatus !== 'all' || !!filterCraft || !!filterPerson || !!searchQuery.trim();
+  const freeNote = isPremium || checkingPro || filtering || projects.length < FREE_PROJECT_LIMIT - 1 ? null
+    : projects.length <= FREE_PROJECT_LIMIT ? `${projects.length} of ${FREE_PROJECT_LIMIT} free projects`
+      : `You’ve filled your ${FREE_PROJECT_LIMIT} free projects`;
+  const clearFilters = () => { setFilterStatus('all'); setFilterCraft(null); setFilterPerson(null); setSearchQuery(''); };
 
   return (
     <View style={styles.container}>
@@ -227,16 +194,17 @@ export default function JournalScreen() {
         </View>
       </TabHeader>
 
-      <FlatList
-        data={filteredProjects}
-        keyExtractor={(item) => item.id}
-        numColumns={2}
-        columnWrapperStyle={styles.row}
+      <SectionList
+        sections={sections}
+        keyExtractor={(row) => row[0].id}
+        stickySectionHeadersEnabled={false}
+        renderSectionHeader={({ section }) => (severalYears ? <YearHeading year={section.year} /> : null)}
+        renderItem={({ item }) => <CardRow projects={item} onPress={openProject} />}
         contentContainerStyle={styles.grid}
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filters} contentContainerStyle={styles.filtersContent}>
-            <Chip menu label={filterMadeFor ? `For ${filterMadeFor}` : 'Made for'} active={!!filterMadeFor} onPress={() => setActiveModal('madeFor')} />
+            <Chip menu label={person ? `For ${person.name}` : 'Made for'} active={!!person} onPress={() => setActiveModal('madeFor')} />
             <Chip menu label={filterCraft ?? 'Craft'} active={!!filterCraft} onPress={() => setActiveModal('craft')} />
             <Chip menu label={filterStatus === 'all' ? 'Status' : STATUS_LABELS[filterStatus]} active={filterStatus !== 'all'} onPress={() => setActiveModal('status')} />
           </ScrollView>
@@ -245,23 +213,7 @@ export default function JournalScreen() {
         ListEmptyComponent={
           <EmptyState title="Nothing matches" text="Try a different search or filter." action={filtering ? 'Clear filters' : undefined} onAction={clearFilters} />
         }
-        renderItem={({ item }) => {
-          const status = STATUS[item.status];
-          const detail = [item.made_for?.trim() ? `For ${item.made_for.trim()}` : null, item.craft_types?.name].filter(Boolean)[0];
-          return (
-            <TouchableOpacity
-              style={{ width: cardWidth }} activeOpacity={0.8} accessibilityRole="button"
-              onPress={() => navigation.navigate('ProjectDetail', { projectId: item.id })}
-            >
-              <View style={[styles.photoWrap, { height: cardWidth * 1.18 }]}>
-                <CoverPhoto uri={getCoverUrl(item.project_photos)} />
-                {item.status !== 'completed' && status && <Tag label={status.label} tone={status.tone} style={styles.statusTag} />}
-              </View>
-              <Text style={styles.cardTitle} numberOfLines={2}>{item.title}</Text>
-              {!!detail && <Text style={styles.cardDetail} numberOfLines={1}>{detail}</Text>}
-            </TouchableOpacity>
-          );
-        }}
+        ListFooterComponent={freeNote ? <Text style={styles.freeNote}>{freeNote}</Text> : null}
       />
 
       <Sheet visible={activeModal === 'status'} title="Status" onClose={closeSheet}>
@@ -276,22 +228,13 @@ export default function JournalScreen() {
         ))}
       </Sheet>
       <Sheet visible={activeModal === 'madeFor'} title="Made for" onClose={closeSheet}>
-        <OptionRow label="Anyone" selected={!filterMadeFor} onPress={() => { setFilterMadeFor(null); closeSheet(); }} />
-        {madeForValues.map((name) => (
-          <OptionRow key={name} label={name} selected={filterMadeFor === name} onPress={() => { setFilterMadeFor(name); closeSheet(); }} />
+        <OptionRow label="Anyone" selected={!person} onPress={() => { setFilterPerson(null); closeSheet(); }} />
+        {people.map((p) => (
+          <OptionRow key={p.key} label={`${p.name} (${p.count})`} selected={filterPerson === p.key} onPress={() => { setFilterPerson(p.key); closeSheet(); }} />
         ))}
       </Sheet>
 
       <AddButton label="Add project" onPress={handleAddProject} />
-    </View>
-  );
-}
-
-function CoverPhoto({ uri }: { uri: string | null }) {
-  if (uri) return <Image source={{ uri }} style={styles.photo} resizeMode="cover" />;
-  return (
-    <View style={[styles.photo, styles.noPhoto]}>
-      <Image source={mascotIcon} style={styles.noPhotoMascot} resizeMode="contain" />
     </View>
   );
 }
@@ -308,12 +251,5 @@ const styles = StyleSheet.create({
   filters: { marginHorizontal: -GUTTER, marginBottom: Space.lg, flexGrow: 0 },
   filtersContent: { gap: Space.sm, paddingHorizontal: GUTTER },
   grid: { flexGrow: 1, paddingHorizontal: GUTTER, paddingTop: Space.md, paddingBottom: 100 },
-  row: { gap: CARD_GAP, marginBottom: Space.xl },
-  photoWrap: { borderRadius: Radius.lg, overflow: 'hidden', backgroundColor: Colors.surfaceElevated },
-  photo: { width: '100%', height: '100%' },
-  noPhoto: { alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.primaryUltraLight },
-  noPhotoMascot: { width: '46%', height: '46%', opacity: 0.55 },
-  statusTag: { position: 'absolute', left: 10, bottom: 10 },
-  cardTitle: { ...Typography.cardTitle, marginTop: 9 },
-  cardDetail: { ...Typography.cardSubtitle, marginTop: 1 },
+  freeNote: { ...Typography.small, fontSize: 14, textAlign: 'center', marginTop: Space.xs },
 });

@@ -19,7 +19,8 @@ test('changing and removing an amount used keeps the stash right', async ({ page
     await expect(page.getByRole('button', { name: 'Save' })).toBeHidden();
   }
 
-  await use('50'); // more than there is: warns, empties, and does not invent stock later
+  await use('50'); // more than the 10 there are: warns, empties, and later returns only what it took
+  await expect(page.getByRole('dialog').last()).toContainText('It was 40 skeins short, so your stash is now at 0.');
   await page.getByRole('dialog').getByRole('button', { name: 'OK' }).click();
   expect(await stash()).toBe('0 used_up');
   await use('1');
@@ -30,6 +31,7 @@ test('changing and removing an amount used keeps the stash right', async ({ page
   await page.getByRole('button', { name: 'Close' }).last().click();
 
   await page.getByRole('button', { name: /^Remove .* from project$/ }).click();
+  await expect(page.getByRole('dialog').last()).toContainText('This project used 1 skein from your stash.');
   await page.getByRole('dialog').getByRole('button', { name: 'Remove and put it back' }).click();
   await expect.poll(stash).toBe('10 in_stash');
   expect(await sql(page, `select id from project_materials where material_id = '${m.id}'`)).toHaveLength(0);

@@ -26,6 +26,7 @@ import ProjectDetailScreen from './src/screens/projects/ProjectDetailScreen';
 import EditProjectScreen from './src/screens/projects/EditProjectScreen';
 import EditPhotosScreen from './src/screens/projects/EditPhotosScreen';
 import JournalScreen from './src/screens/journal/JournalScreen';
+import PersonScreen from './src/screens/journal/PersonScreen';
 import MaterialsScreen from './src/screens/materials/MaterialsScreen';
 import ProfileScreen from './src/screens/profile/ProfileScreen';
 import UpgradeScreen from './src/screens/profile/UpgradeScreen';
@@ -139,6 +140,7 @@ function AppContent() {
             <Stack.Screen name="AddDetails" component={AddDetailsScreen} />
             <Stack.Screen name="AddMaterial" component={AddMaterialScreen} />
             <Stack.Screen name="ProjectDetail" component={ProjectDetailScreen} />
+            <Stack.Screen name="Person" component={PersonScreen} />
             <Stack.Screen name="EditProject" component={EditProjectScreen} />
             <Stack.Screen name="EditPhotos" component={EditPhotosScreen} />
             <Stack.Screen name="Upgrade" component={UpgradeScreen} />

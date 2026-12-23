@@ -1,66 +1,41 @@
-import React, { useState, useCallback } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Image, NativeScrollEvent, NativeSyntheticEvent, RefreshControl, ScrollView, StyleSheet, Text,
+  ActivityIndicator, Alert, Image, NativeScrollEvent, NativeSyntheticEvent, Pressable, RefreshControl, ScrollView, StyleSheet, Text,
   TouchableOpacity, View, useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
+import { CommonActions, useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Colors } from '../../constants/colors';
 import { Fonts, GUTTER, Radius, Space, Typography } from '../../constants/typography';
-import { Button, Chip, EmptyState, Field, GiftTag, IconButton, STATUS, Sheet, Tag } from '../../components/ui';
+import { Button, EmptyState, GiftTag, IconButton, STATUS, Tag } from '../../components/ui';
+import { AddToStashSheet } from '../../components/materials/AddToStashSheet';
+import { removePhotoFiles } from '../../components/project/photoFiles';
+import { AmountSheet } from '../../components/journal/AmountSheet';
+import { PhotoViewer } from '../../components/journal/PhotoViewer';
+import { StitchCover } from '../../components/journal/StitchCover';
+import { materialWords, stashUnit, usedText } from '../../components/journal/materialUse';
+import type { Material, ProjectMaterial } from '../../components/journal/materialUse';
+import { useUnsavedChanges } from '../../hooks/useUnsavedChanges';
 import { supabase } from '../../lib/supabase';
-import { getMaterialDisplayName } from '../../lib/materialUtils';
-import { getDefaultStashUnit, isNeedleType } from '../../lib/validation';
+import { fromDateString } from '../../lib/forms';
+import { isNeedleType } from '../../lib/validation';
 import type { MaterialType } from '../../lib/validation';
 import { shareProject } from '../../lib/sharing';
-import { parseAmount } from '../../lib/forms';
-import { formatAmount, isCounted, quantityText, removeMaterialUse, roundAmount, setMaterialUse, toStashUnit } from '../../lib/stash';
-import { extractStoragePath } from '../../lib/storagePaths';
-
-const mascotIcon = require('../../../assets/images/mascot-icon.png');
+import { deleteProject, formatAmount, removeMaterialUse, takenFromStash } from '../../lib/stash';
 
 type RootStackParamList = {
   ProjectDetail: { projectId: string };
   EditProject: { projectId: string };
   EditPhotos: { projectId: string };
   AddMaterial: { projectId: string; materialId?: string };
-  Upgrade: undefined;
+  Person: { name: string };
 };
 
-type Photo = {
-  id: string;
-  storage_url: string;
-  is_cover: boolean;
-  sort_order: number;
-};
-
-type Material = {
-  id: string;
-  material_type: string | null;
-  brand: string | null;
-  name: string | null;
-  color_name: string | null;
-  yarn_weight: string | null;
-  needle_size_mm: number | null;
-  needle_size_us: string | null;
-  needle_type: string | null;
-  is_favorited: boolean;
-  quantity_in_stash: number | null;
-  stash_unit: string | null;
-  yardage_per_skein: number | null;
-  weight_per_skein_grams: number | null;
-};
-
-type ProjectMaterial = {
-  id: string;
-  quantity_used: string | null;
-  stash_deducted: number | null;
-  materials: Material;
-};
+type Photo = { id: string; storage_url: string; is_cover: boolean; sort_order: number };
 
 type Project = {
   id: string;
@@ -79,6 +54,14 @@ type Project = {
   project_photos: Photo[];
 };
 
+const PROJECT =
+  'id, title, status, is_shareable, made_for, date_started, date_completed, hours_logged, technique_notes, pattern_source, pattern_name, pattern_designer, craft_types(name), project_photos(id, storage_url, is_cover, sort_order)';
+const OFFLINE = 'Check your connection and try again.';
+const EMPTY_HEADER = 200;
+const BAR = 56;
+
+const formatDate = (day: string) => fromDateString(day).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+
 export default function ProjectDetailScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<RootStackParamList, 'ProjectDetail'>>();
@@ -87,252 +70,147 @@ export default function ProjectDetailScreen() {
   const insets = useSafeAreaInsets();
 
   const [project, setProject] = useState<Project | null>(null);
-  const [materials, setMaterials] = useState<ProjectMaterial[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [projectState, setProjectState] = useState<'loading' | 'failed' | 'gone' | 'ready'>('loading');
+  const [materials, setMaterials] = useState<ProjectMaterial[] | null>(null);
+  const [materialsFailed, setMaterialsFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
 
-  const fetchData = useCallback(async () => {
-    const projectRes = await (supabase
-      .from('projects') as any)
-      .select(
-        'id, title, status, is_shareable, made_for, date_started, date_completed, hours_logged, technique_notes, pattern_source, pattern_name, pattern_designer, craft_types(name), project_photos(id, storage_url, is_cover, sort_order)'
-      )
-      .eq('id', projectId)
-      .single();
+  const [photoIndex, setPhotoIndex] = useState(0);
+  const [viewing, setViewing] = useState<number | null>(null);
+  const pager = useRef<ScrollView>(null);
+  const [pastPhoto, setPastPhoto] = useState(false);
 
-    const materialsRes = await (supabase
-      .from('project_materials') as any)
-      .select('id, quantity_used, stash_deducted, materials(*)')
-      .eq('project_id', projectId);
+  const [editing, setEditing] = useState<ProjectMaterial | null>(null);
+  const [stashing, setStashing] = useState<Material | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const allowNavigation = useUnsavedChanges(false, deleting);
 
-    if (projectRes.data) {
-      const p = projectRes.data as unknown as Project;
-      p.project_photos.sort((a, b) => {
-        if (a.is_cover && !b.is_cover) return -1;
-        if (!a.is_cover && b.is_cover) return 1;
-        return a.sort_order - b.sort_order;
-      });
-      setProject(p);
-    }
-
-    if (materialsRes.data) {
-      setMaterials(materialsRes.data as unknown as ProjectMaterial[]);
-    }
-
-    setLoading(false);
-    setRefreshing(false);
+  // Only the newest request may change the screen. Starting a write counts too: anything asked before it is out of date.
+  const latest = useRef(0);
+  const load = useCallback(async () => {
+    const request = ++latest.current;
+    const isLatest = () => request === latest.current;
+    await Promise.all([
+      supabase.from('projects').select(PROJECT).eq('id', projectId).maybeSingle().then(({ data, error }) => {
+        if (!isLatest()) return;
+        // Keep what is already on screen when a refresh fails.
+        if (error) return setProjectState((s) => (s === 'ready' ? s : 'failed'));
+        if (!data) return setProjectState('gone');
+        const loaded = data as unknown as Project;
+        loaded.project_photos.sort((a, b) => Number(b.is_cover) - Number(a.is_cover) || a.sort_order - b.sort_order);
+        setProject(loaded);
+        setProjectState('ready');
+      }),
+      supabase.from('project_materials').select('id, quantity_used, stash_deducted, materials(*)').eq('project_id', projectId).then(({ data, error }) => {
+        if (!isLatest()) return;
+        setMaterialsFailed(!!error);
+        // A link can outlive its material for a moment; there is nothing to show for it.
+        if (data) setMaterials((data as unknown as ProjectMaterial[]).filter((pm) => pm.materials));
+      }),
+    ]);
+    if (isLatest()) setRefreshing(false);
   }, [projectId]);
+  const startWrite = () => { latest.current++; };
 
-  useFocusEffect(
-    useCallback(() => {
-      fetchData();
-    }, [fetchData])
-  );
-
-  function formatDate(dateStr: string): string {
-    const date = new Date(dateStr + 'T00:00:00');
-    return date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
-  }
-
-  function handleScroll(e: NativeSyntheticEvent<NativeScrollEvent>) {
-    const index = Math.round(e.nativeEvent.contentOffset.x / width);
-    setActivePhotoIndex(index);
-  }
-
-  function getMaterialSpec(mat: Material): string | null {
-    if (mat.material_type === 'yarn' && mat.yarn_weight) return mat.yarn_weight;
-    if ((mat.material_type === 'needle' || mat.material_type === 'hook') && mat.needle_size_mm) {
-      const us = mat.needle_size_us ? ` (${mat.needle_size_us})` : '';
-      const type = mat.needle_type ? ` ${mat.needle_type}` : '';
-      return `${mat.needle_size_mm}mm${us}${type}`;
-    }
-    return null;
-  }
+  useFocusEffect(useCallback(() => { load(); }, [load]));
 
   function updateMaterial(materialId: string, changes: Partial<Material>) {
-    setMaterials((prev) => prev.map((pm) => (pm.materials.id === materialId ? { ...pm, materials: { ...pm.materials, ...changes } } : pm)));
+    setMaterials((prev) => prev && prev.map((pm) => (pm.materials.id === materialId ? { ...pm, materials: { ...pm.materials, ...changes } } : pm)));
+  }
+
+  async function toggleFavorite(mat: Material) {
+    startWrite();
+    updateMaterial(mat.id, { is_favorited: !mat.is_favorited });
+    const { error } = await supabase.from('materials').update({ is_favorited: !mat.is_favorited }).eq('id', mat.id);
+    if (error) {
+      updateMaterial(mat.id, { is_favorited: mat.is_favorited });
+      Alert.alert('Couldn’t update favorites', OFFLINE);
+    }
+    load();
   }
 
   function handleRemoveMaterial(pm: ProjectMaterial) {
+    const mat = pm.materials;
+    const { full } = materialWords(mat);
     const remove = async (returnToStash: boolean) => {
+      startWrite();
       try {
         await removeMaterialUse(pm.id, returnToStash);
-        setMaterials((prev) => prev.filter((other) => other.id !== pm.id));
-        fetchData();
+        setMaterials((prev) => prev && prev.filter((other) => other.id !== pm.id));
       } catch {
-        Alert.alert('Could not remove it', 'Check your connection and try again.');
+        Alert.alert('Couldn’t remove it', OFFLINE);
       }
+      load();
     };
-    const taken = pm.stash_deducted ?? 0;
-    const name = getMaterialTitle(pm.materials);
+    const taken = takenFromStash(pm, mat);
     if (taken > 0) {
-      Alert.alert('Remove from project', `This project used ${formatAmount(taken, pm.materials.stash_unit)} of ${name} from your stash.`, [
+      Alert.alert(`Remove ${full}?`, `This project used ${formatAmount(taken, stashUnit(mat))} from your stash.`, [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Remove and put it back', onPress: () => remove(true) },
         { text: 'Remove only', style: 'destructive', onPress: () => remove(false) },
       ]);
-    } else {
-      Alert.alert('Remove from project', `Remove ${name}? It stays in your materials.`, [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Remove', style: 'destructive', onPress: () => remove(false) },
-      ]);
+      return;
     }
+    const where = mat.quantity_in_stash != null ? 'It stays in your stash.'
+      : mat.is_favorited ? 'It stays in your favorites on the Stash tab.' : 'It stays under “All” on the Stash tab.';
+    Alert.alert(`Remove ${full}?`, where, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: () => remove(false) },
+    ]);
   }
 
   function handleDeleteProject() {
-    Alert.alert(
-      'Delete Project',
-      'Are you sure? This cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            const paths = (project?.project_photos ?? [])
-              .map((photo) => extractStoragePath(photo.storage_url))
-              .filter((path): path is string => path !== null);
-            // Photo and material rows are removed with the project (on delete cascade).
-            const { error } = await supabase.from('projects').delete().eq('id', projectId);
-            if (error) {
-              Alert.alert('Could not delete project', 'Please check your connection and try again.');
-              return;
-            }
-            if (paths.length > 0) {
-              await supabase.storage.from('project-photos').remove(paths);
-            }
-            navigation.goBack();
-          },
-        },
-      ]
-    );
+    if (!project) return;
+    const count = project.project_photos.length;
+    const lost = `${count === 0 ? 'Its notes' : count === 1 ? 'Its photo and notes' : `Its ${count} photos and notes`} will be gone for good.`;
+    const remove = async (returnToStash: boolean) => {
+      setDeleting(true);
+      try {
+        await deleteProject(projectId, returnToStash);
+      } catch {
+        setDeleting(false);
+        Alert.alert('Couldn’t delete the project', OFFLINE);
+        return;
+      }
+      removePhotoFiles(project.project_photos.map((photo) => photo.storage_url));
+      if (!navigation.isFocused()) return setDeleting(false);
+      allowNavigation();
+      // It may also be further back, if they came here from a person's page.
+      navigation.dispatch((state) => {
+        const routes = state.routes.filter((r) => (r.params as { projectId?: string } | undefined)?.projectId !== projectId);
+        return CommonActions.reset({ ...state, routes, index: routes.length - 1 } as any);
+      });
+    };
+    // If the materials couldn't be loaded, offer to put them back anyway: the database knows what was taken.
+    const tookStash = !materials || materials.some((pm) => takenFromStash(pm, pm.materials) > 0);
+    Alert.alert(`Delete ${project.title}?`, lost, [
+      { text: 'Cancel', style: 'cancel' },
+      ...(tookStash ? [{ text: 'Delete and put materials back', style: 'destructive' as const, onPress: () => remove(true) }] : []),
+      { text: tookStash ? 'Delete only' : 'Delete', style: 'destructive', onPress: () => remove(false) },
+    ]);
   }
 
   async function handleShareProject() {
     if (!project) return;
     const isPublic = await shareProject(projectId, project.is_shareable);
+    if (isPublic === project.is_shareable) return;
     setProject((prev) => prev && { ...prev, is_shareable: isPublic });
+    load();
   }
 
-  function getMaterialTitle(mat: Material): string {
-    return getMaterialDisplayName(mat);
-  }
-
-  // Edit quantity used
-  const [editingPm, setEditingPm] = useState<ProjectMaterial | null>(null);
-  const [editQtyValue, setEditQtyValue] = useState('');
-  const [editUsageUnit, setEditUsageUnit] = useState<'skeins' | 'grams' | 'yards'>('skeins');
-
-  // Add to stash
-  const [stashMaterial, setStashMaterial] = useState<Material | null>(null);
-  const [stashQtyValue, setStashQtyValue] = useState('');
-  const [stashUnit, setStashUnit] = useState<string | null>(null);
-  const [savingStash, setSavingStash] = useState(false);
-
-  const [amountError, setAmountError] = useState<string | null>(null);
-  const [savingAmount, setSavingAmount] = useState(false);
-
-  function openAddToStash(mat: Material) {
-    setAmountError(null);
-    const defaultUnit = getDefaultStashUnit(mat.material_type as MaterialType);
-    setStashMaterial(mat);
-    setStashQtyValue('');
-    setStashUnit(defaultUnit);
-  }
-
-  async function saveAddToStash() {
-    if (!stashMaterial) return;
-    const needle = isNeedleType(stashMaterial.material_type as MaterialType);
-    const amount = needle ? 1 : parseAmount(stashQtyValue);
-    if (!amount) {
-      setAmountError('Enter a number, like 2 or 2.5.');
-      return;
-    }
-    setSavingStash(true);
-    const changes = { quantity_in_stash: roundAmount(amount), stash_status: 'in_stash' as const, stash_unit: (needle ? null : stashUnit) as any };
-    const { error } = await supabase.from('materials').update(changes).eq('id', stashMaterial.id);
-    setSavingStash(false);
-    if (error) {
-      Alert.alert('Could not add to stash', 'Check your connection and try again.');
-      return;
-    }
-    updateMaterial(stashMaterial.id, changes);
-    setStashMaterial(null);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-  }
-
-  async function toggleFavorite(mat: Material) {
-    updateMaterial(mat.id, { is_favorited: !mat.is_favorited });
-    const { error } = await supabase.from('materials').update({ is_favorited: !mat.is_favorited }).eq('id', mat.id);
-    if (error) {
-      updateMaterial(mat.id, { is_favorited: mat.is_favorited });
-      Alert.alert('Could not update favorites', 'Check your connection and try again.');
-    }
-  }
-
-  function parseStoredQuantity(stored: string | null): { value: string; unit: 'skeins' | 'grams' | 'yards' } {
-    if (!stored) return { value: '', unit: 'skeins' };
-    const gramsMatch = stored.match(/^([\d.]+)\s*grams?$/i);
-    if (gramsMatch) return { value: gramsMatch[1], unit: 'grams' };
-    const yardsMatch = stored.match(/^([\d.]+)\s*yards?$/i);
-    if (yardsMatch) return { value: yardsMatch[1], unit: 'yards' };
-    return { value: stored, unit: 'skeins' };
-  }
-
-  function openEditQuantity(pm: ProjectMaterial) {
-    setAmountError(null);
-    const parsed = parseStoredQuantity(pm.quantity_used);
-    setEditingPm(pm);
-    setEditQtyValue(parsed.value);
-    setEditUsageUnit(pm.materials.material_type === 'yarn' ? parsed.unit : 'skeins');
-  }
-
-  async function saveEditQuantity() {
-    if (!editingPm) return;
-    const mat = editingPm.materials;
-    const amount = parseAmount(editQtyValue);
-    if (amount === undefined) {
-      setAmountError('Enter a number, like 2 or 2.5.');
-      return;
-    }
-    setSavingAmount(true);
-    try {
-      const quantity = quantityText(amount, editUsageUnit, mat.material_type);
-      const stock = await setMaterialUse(editingPm.id, quantity);
-      setMaterials((prev) => prev.map((pm) => (pm.id === editingPm.id ? { ...pm, quantity_used: quantity } : pm)));
-      updateMaterial(mat.id, { quantity_in_stash: stock.quantity_in_stash });
-      setEditingPm(null);
-      fetchData();
-      if (amount && isCounted(mat)) {
-        const needed = toStashUnit(amount, editUsageUnit, mat);
-        const had = roundAmount((mat.quantity_in_stash ?? 0) + (editingPm.stash_deducted ?? 0));
-        if (needed == null) {
-          Alert.alert('Stash not changed', `Add the ${editUsageUnit === 'grams' ? 'weight' : 'yardage'} per skein to this yarn to count ${editUsageUnit} against your stash.`);
-        } else if (needed > had) {
-          Alert.alert('That’s more than your stash had', `You had ${formatAmount(had, mat.stash_unit)}, so your stash is now at 0.`);
-        }
-      }
-    } catch {
-      Alert.alert('Could not save the amount', 'Check your connection and try again.');
-    } finally {
-      setSavingAmount(false);
-    }
-  }
-
-  if (loading) {
+  if (projectState === 'gone' || !project) {
     return (
-      <View style={styles.centered}>
-        <ActivityIndicator size="large" color={Colors.primary} />
-      </View>
-    );
-  }
-
-  if (!project) {
-    return (
-      <View style={styles.centered}>
-        <EmptyState title="Can’t open this project" text="It may have been deleted, or you might be offline." action="Try again" onAction={() => { setLoading(true); fetchData(); }} />
-        <Button label="Go back" kind="link" onPress={() => navigation.goBack()} style={{ marginBottom: 80 }} />
+      <View style={styles.container}>
+        <View style={[styles.bar, { paddingTop: Math.max(insets.top, 12) }]}>
+          <IconButton icon="chevron-back" label="Back" onPress={() => navigation.goBack()} style={styles.barButton} />
+        </View>
+        {projectState === 'gone' ? (
+          <EmptyState title="This project isn’t here any more" text="It was deleted, maybe on another device." action="Go back" onAction={() => navigation.goBack()} />
+        ) : projectState === 'failed' ? (
+          <EmptyState title="Couldn’t load this project" text="Check your connection. Your project is safe." action="Try again" onAction={() => { setProjectState('loading'); load(); }} />
+        ) : (
+          <View style={styles.centered}><ActivityIndicator size="large" color={Colors.primary} accessibilityLabel="Loading" /></View>
+        )}
       </View>
     );
   }
@@ -340,51 +218,57 @@ export default function ProjectDetailScreen() {
   const photos = project.project_photos;
   const status = STATUS[project.status];
   const madeFor = project.made_for?.trim();
-  const photoHeight = Math.min(width * 1.1, height * 0.55);
+  const craft = project.craft_types?.name;
+  const headerHeight = photos.length ? Math.round(Math.min(width * 1.1, height * 0.55)) : EMPTY_HEADER;
+  const barHeight = Math.max(insets.top, 12) + BAR;
+  const shownPhoto = Math.min(photoIndex, photos.length - 1);
   const facts = [
-    ['Craft', project.craft_types?.name],
+    ['Craft', craft],
     ['Started', project.date_started && formatDate(project.date_started)],
     ['Finished', project.date_completed && formatDate(project.date_completed)],
     ['Time', project.hours_logged != null && `${project.hours_logged} ${Number(project.hours_logged) === 1 ? 'hour' : 'hours'}`],
   ].filter((f): f is [string, string] => !!f[1]);
   const patternBy = [project.pattern_name, project.pattern_designer && `by ${project.pattern_designer}`].filter(Boolean).join(' ');
+  const barButton = [styles.barButton, !pastPhoto && styles.floatingButton];
 
   return (
     <View style={styles.container}>
       <ScrollView
-        contentContainerStyle={{ paddingBottom: insets.bottom + Space.xxl }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + Space.xxl }} scrollEventThrottle={16}
+        onScroll={(e) => setPastPhoto(e.nativeEvent.contentOffset.y > headerHeight - barHeight)}
         refreshControl={
           <RefreshControl
             refreshing={refreshing} progressViewOffset={insets.top} tintColor={Colors.primary} colors={[Colors.primary]}
-            onRefresh={() => { setRefreshing(true); fetchData(); }}
+            onRefresh={() => { setRefreshing(true); load(); }}
           />
         }
       >
-        <View style={[styles.photos, { height: photoHeight }]}>
+        <View style={[styles.photos, { height: headerHeight }]}>
           {photos.length > 0 ? (
-            <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} onScroll={handleScroll} scrollEventThrottle={16}>
+            <ScrollView
+              ref={pager} horizontal pagingEnabled showsHorizontalScrollIndicator={false} scrollEventThrottle={16}
+              onScroll={(e: NativeSyntheticEvent<NativeScrollEvent>) => setPhotoIndex(Math.max(0, Math.round(e.nativeEvent.contentOffset.x / width)))}
+            >
               {photos.map((photo, i) => (
-                <Image
-                  key={photo.id} source={{ uri: photo.storage_url }} style={{ width, height: photoHeight }} resizeMode="cover"
-                  accessibilityLabel={`${project.title}, photo ${i + 1} of ${photos.length}`}
-                />
+                <Pressable
+                  key={photo.id} onPress={() => setViewing(i)} accessibilityRole="imagebutton"
+                  accessibilityLabel={`${project.title}, photo ${i + 1} of ${photos.length}`} accessibilityHint="Shows the whole photo"
+                >
+                  <Image source={{ uri: photo.storage_url }} style={{ width, height: headerHeight }} resizeMode="cover" />
+                </Pressable>
               ))}
             </ScrollView>
-          ) : (
-            <View style={styles.noPhoto}>
-              <Image source={mascotIcon} style={styles.noPhotoMascot} resizeMode="contain" />
-            </View>
-          )}
+          ) : <StitchCover craft={craft} width={width} height={headerHeight} />}
           {photos.length > 1 && (
-            <View style={styles.dots} pointerEvents="none">
+            <View style={styles.position} pointerEvents="none">
               {photos.length <= 8
-                ? photos.map((photo, i) => <View key={photo.id} style={[styles.dot, i === activePhotoIndex && styles.dotActive]} />)
-                : <Text style={styles.photoCount}>{activePhotoIndex + 1} of {photos.length}</Text>}
+                ? photos.map((photo, i) => <View key={photo.id} style={[styles.dot, i === shownPhoto && styles.dotActive]} />)
+                : <Text style={styles.photoCount}>{shownPhoto + 1} of {photos.length}</Text>}
             </View>
           )}
-          <TouchableOpacity style={styles.editPhotos} onPress={() => navigation.navigate('EditPhotos', { projectId })} accessibilityRole="button">
-            <Ionicons name="images-outline" size={16} color={Colors.primary} />
-            <Text style={styles.editPhotosText}>{photos.length ? 'Edit photos' : 'Add photos'}</Text>
+          <TouchableOpacity style={styles.editPhotos} onPress={() => navigation.navigate('EditPhotos', { projectId })} accessibilityRole="button" accessibilityLabel={photos.length ? 'Edit photos' : 'Add a photo'}>
+            <Ionicons name={photos.length ? 'images-outline' : 'camera-outline'} size={17} color={Colors.primary} />
+            <Text style={styles.editPhotosText}>{photos.length ? 'Edit photos' : 'Add a photo'}</Text>
           </TouchableOpacity>
         </View>
 
@@ -394,7 +278,15 @@ export default function ProjectDetailScreen() {
             {status && <Tag label={status.label} tone={status.tone} />}
             {project.is_shareable && <Tag label="Public" tone="brand" />}
           </View>
-          {!!madeFor && <GiftTag name={madeFor} style={styles.gift} />}
+          {!!madeFor && (
+            <TouchableOpacity
+              style={styles.gift} activeOpacity={0.8} onPress={() => navigation.navigate('Person', { name: madeFor })}
+              accessibilityRole="button" accessibilityLabel={`Made for ${madeFor}`} accessibilityHint="Shows everything you made for them"
+            >
+              <GiftTag name={madeFor} />
+              <Ionicons name="chevron-forward" size={20} color={Colors.primary} />
+            </TouchableOpacity>
+          )}
 
           {facts.length > 0 && (
             <View style={styles.facts}>
@@ -409,133 +301,159 @@ export default function ProjectDetailScreen() {
 
           {!!project.technique_notes && (
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Notes</Text>
+              <Text style={styles.sectionTitle} accessibilityRole="header">Notes</Text>
               <Text style={styles.bodyText}>{project.technique_notes}</Text>
             </View>
           )}
           {(!!patternBy || !!project.pattern_source) && (
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Pattern</Text>
+              <Text style={styles.sectionTitle} accessibilityRole="header">Pattern</Text>
               {!!patternBy && <Text style={styles.bodyText}>{patternBy}</Text>}
               {!!project.pattern_source && <Text style={styles.quiet}>{project.pattern_source}</Text>}
             </View>
           )}
 
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Materials</Text>
-            {materials.length === 0 && <Text style={styles.quiet}>Log the yarn, fabric or tools you used, so you can find them again.</Text>}
-            {materials.map((pm) => {
-              const mat = pm.materials;
-              const spec = getMaterialSpec(mat);
-              const name = getMaterialTitle(mat);
-              const inStash = mat.quantity_in_stash != null;
-              const used = pm.quantity_used && `${pm.quantity_used}${/[a-z]/i.test(pm.quantity_used) || !mat.stash_unit ? '' : ` ${mat.stash_unit}`}`;
-              return (
-                <View key={pm.id} style={styles.material}>
-                  <TouchableOpacity
-                    style={styles.materialMain} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`Edit ${name}`}
-                    onPress={() => navigation.navigate('AddMaterial', { projectId, materialId: mat.id })}
-                    onLongPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); handleRemoveMaterial(pm); }}
-                  >
-                    <Text style={styles.materialName}>{name}</Text>
-                    <Text style={styles.quiet}>{[mat.color_name, spec].filter(Boolean).join(', ') || mat.material_type}</Text>
-                  </TouchableOpacity>
-                  <View style={styles.materialActions}>
-                    <TouchableOpacity style={styles.used} onPress={() => openEditQuantity(pm)} accessibilityRole="button" accessibilityLabel={used ? `Used ${used}. Change` : 'Add amount used'}>
-                      <Text style={styles.usedText}>{used ? `Used ${used}` : 'Add amount used'}</Text>
-                    </TouchableOpacity>
-                    <View style={styles.materialIcons}>
-                      {!inStash && <IconButton icon="basket-outline" size={20} label={`Add ${name} to stash`} onPress={() => openAddToStash(mat)} />}
-                      <IconButton
-                        icon={mat.is_favorited ? 'heart' : 'heart-outline'} size={20} color={mat.is_favorited ? Colors.warning : Colors.textTertiary}
-                        label={mat.is_favorited ? `Remove ${name} from favorites` : `Add ${name} to favorites`} onPress={() => toggleFavorite(mat)}
-                      />
-                      <IconButton icon="close" size={20} color={Colors.textTertiary} label={`Remove ${name} from project`} onPress={() => handleRemoveMaterial(pm)} />
-                    </View>
-                  </View>
-                </View>
-              );
-            })}
-            <Button label="Add material" icon="add" kind="quiet" onPress={() => navigation.navigate('AddMaterial', { projectId })} style={styles.addMaterial} />
+            <Text style={styles.sectionTitle} accessibilityRole="header">What you used</Text>
+            {materials ? (
+              <>
+                {materials.length === 0 && <Text style={styles.quiet}>Log the yarn, fabric or tools you used, so you can find them again.</Text>}
+                {materials.map((pm) => (
+                  <MaterialUse
+                    key={pm.id} pm={pm}
+                    onOpen={() => navigation.navigate('AddMaterial', { projectId, materialId: pm.materials.id })}
+                    onAmount={() => setEditing(pm)} onStash={() => setStashing(pm.materials)}
+                    onFavorite={() => toggleFavorite(pm.materials)} onRemove={() => handleRemoveMaterial(pm)}
+                  />
+                ))}
+                <Button label="Add what you used" icon="add" kind="quiet" onPress={() => navigation.navigate('AddMaterial', { projectId })} style={styles.addMaterial} />
+              </>
+            ) : materialsFailed ? (
+              <>
+                <Text style={styles.quiet}>Couldn’t load your materials</Text>
+                <Button label="Try again" kind="quiet" onPress={() => { setMaterialsFailed(false); load(); }} style={styles.retry} />
+              </>
+            ) : <ActivityIndicator color={Colors.primary} style={styles.materialsLoading} accessibilityLabel="Loading materials" />}
           </View>
 
           <Button label="Delete project" kind="danger" onPress={handleDeleteProject} style={styles.delete} />
         </View>
       </ScrollView>
 
-      <View style={[styles.floating, { top: Math.max(insets.top, 12) + 4 }]} pointerEvents="box-none">
-        <IconButton icon="chevron-back" label="Back" onPress={() => navigation.goBack()} style={styles.floatingButton} />
-        <View style={styles.floatingRight}>
-          <IconButton icon="share-outline" label="Share" onPress={handleShareProject} style={styles.floatingButton} />
-          <IconButton icon="pencil" size={19} label="Edit project" onPress={() => navigation.navigate('EditProject', { projectId })} style={styles.floatingButton} />
-        </View>
+      <View style={[styles.bar, styles.barOver, pastPhoto && styles.barSolid, { paddingTop: Math.max(insets.top, 12) }]} pointerEvents="box-none">
+        <IconButton icon="chevron-back" label="Back" onPress={() => navigation.goBack()} style={barButton} />
+        {pastPhoto ? <Text style={styles.barTitle} numberOfLines={1}>{project.title}</Text> : <View style={styles.barSpace} pointerEvents="none" />}
+        <IconButton icon="share-outline" label="Share" onPress={handleShareProject} style={barButton} />
+        <IconButton icon="pencil" size={19} label="Edit project" onPress={() => navigation.navigate('EditProject', { projectId })} style={barButton} />
       </View>
 
-      <Sheet visible={!!editingPm} title="Amount used" onClose={() => setEditingPm(null)}>
-        {editingPm && (
-          <>
-            <Text style={styles.sheetSubtitle}>{getMaterialTitle(editingPm.materials)}</Text>
-            <Field label="Amount" value={editQtyValue} onChangeText={setEditQtyValue} error={amountError} placeholder="2.5" keyboardType="decimal-pad" autoFocus />
-            {editingPm.materials.material_type === 'yarn' && (
-              <View style={styles.units}>
-                {(['skeins', 'grams', 'yards'] as const).map((unit) => (
-                  <Chip key={unit} label={unit} active={editUsageUnit === unit} onPress={() => setEditUsageUnit(unit)} />
-                ))}
-              </View>
-            )}
-            <Button label="Save" onPress={saveEditQuantity} loading={savingAmount} />
-          </>
-        )}
-      </Sheet>
+      <PhotoViewer
+        photos={photos} title={project.title} start={viewing}
+        onClose={(index) => {
+          setViewing(null);
+          pager.current?.scrollTo({ x: index * width, animated: false });
+        }}
+      />
+      <AmountSheet
+        pm={editing} onClose={() => setEditing(null)} onSaving={startWrite} onFailed={load}
+        onSaved={(linkId, quantity, result) => {
+          setMaterials((prev) => {
+            const materialId = prev?.find((pm) => pm.id === linkId)?.materials.id;
+            return prev && prev.map((pm) => ({
+              ...pm,
+              quantity_used: pm.id === linkId ? quantity : pm.quantity_used,
+              materials: pm.materials.id === materialId ? { ...pm.materials, quantity_in_stash: result.quantity_in_stash } : pm.materials,
+            }));
+          });
+          load();
+        }}
+      />
+      <AddToStashSheet
+        material={stashing} onClose={() => setStashing(null)}
+        onSaved={(id, changes) => {
+          startWrite();
+          updateMaterial(id, changes);
+          setStashing((open) => (open?.id === id ? null : open));
+          load();
+        }}
+      />
 
-      <Sheet visible={!!stashMaterial} title="Add to stash" onClose={() => setStashMaterial(null)}>
-        {stashMaterial && (
-          <>
-            <Text style={styles.sheetSubtitle}>{getMaterialTitle(stashMaterial)}</Text>
-            {!isNeedleType(stashMaterial.material_type as MaterialType) && (
-              <Field
-                label={`How much do you have${stashUnit ? `, in ${stashUnit}` : ''}?`} value={stashQtyValue} onChangeText={setStashQtyValue} error={amountError}
-                placeholder="2" keyboardType="decimal-pad" autoFocus
-              />
-            )}
-            {stashMaterial.material_type === 'thread/floss' && (
-              <View style={styles.units}>
-                {(['skeins', 'cards'] as const).map((unit) => (
-                  <Chip key={unit} label={unit} active={stashUnit === unit} onPress={() => setStashUnit(unit)} />
-                ))}
-              </View>
-            )}
-            <Button label="Add to stash" onPress={saveAddToStash} loading={savingStash} />
-          </>
-        )}
-      </Sheet>
+      {deleting && (
+        <View style={styles.busy} accessibilityViewIsModal accessibilityLiveRegion="assertive">
+          <ActivityIndicator size="large" color={Colors.primary} />
+          <Text style={styles.busyText}>Deleting…</Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** One material: what it is, how much went into this project, and what can be done with it. */
+function MaterialUse({ pm, onOpen, onAmount, onStash, onFavorite, onRemove }: {
+  pm: ProjectMaterial; onOpen: () => void; onAmount: () => void; onStash: () => void; onFavorite: () => void; onRemove: () => void;
+}) {
+  const mat = pm.materials;
+  const { name, detail, full } = materialWords(mat);
+  const used = usedText(pm);
+  const needsAmount = !isNeedleType(mat.material_type as MaterialType) || !!used;
+  return (
+    <View style={[styles.material, !needsAmount && styles.materialInline]}>
+      <TouchableOpacity
+        style={[styles.materialMain, !needsAmount && styles.materialMainInline]} activeOpacity={0.7} hitSlop={{ bottom: 6 }} accessibilityRole="button" accessibilityLabel={`Edit ${full}`} onPress={onOpen}
+        onLongPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); onRemove(); }}
+      >
+        <Text style={styles.materialName}>{name}</Text>
+        {!!detail && <Text style={styles.quiet}>{detail}</Text>}
+      </TouchableOpacity>
+      <View style={styles.materialActions}>
+        {needsAmount ? (
+          <TouchableOpacity style={styles.used} onPress={onAmount} accessibilityRole="button" accessibilityLabel={used ? `Used ${used}. Change` : 'Add amount used'}>
+            <Text style={styles.usedText}>{used ? `Used ${used}` : 'Add amount used'}</Text>
+          </TouchableOpacity>
+        ) : null}
+        <View style={styles.materialIcons}>
+          {mat.quantity_in_stash == null && <IconButton icon="basket-outline" size={20} label={`Add ${full} to stash`} onPress={onStash} style={styles.materialIcon} />}
+          <IconButton
+            icon={mat.is_favorited ? 'heart' : 'heart-outline'} size={20} color={mat.is_favorited ? Colors.warning : Colors.textTertiary} style={styles.materialIcon}
+            label={mat.is_favorited ? `Remove ${full} from favorites` : `Add ${full} to favorites`} onPress={onFavorite}
+          />
+          <IconButton icon="close" size={20} color={Colors.textTertiary} label={`Remove ${full} from project`} onPress={onRemove} style={styles.materialIcon} />
+        </View>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
-  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.background },
+  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 80 },
+
   photos: { backgroundColor: Colors.primaryUltraLight, borderBottomLeftRadius: 32, borderBottomRightRadius: 32, overflow: 'hidden' },
-  noPhoto: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  noPhotoMascot: { width: 130, height: 130, opacity: 0.6 },
-  dots: { position: 'absolute', left: GUTTER, bottom: 26, flexDirection: 'row', gap: 6 },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#FFFFFF99' },
-  photoCount: { fontFamily: Fonts.bodyBold, fontSize: 14, color: Colors.white, backgroundColor: '#33251F99', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 11, overflow: 'hidden' },
-  dotActive: { width: 22, backgroundColor: Colors.white },
+  position: {
+    position: 'absolute', left: GUTTER - 4, bottom: 22, minHeight: 28, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 11,
+    borderRadius: 14, backgroundColor: '#33251FB3',
+  },
+  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#FFFFFF8C' },
+  dotActive: { width: 20, backgroundColor: Colors.white },
+  photoCount: { fontFamily: Fonts.bodyBold, fontSize: 14, lineHeight: 19, color: Colors.white },
   editPhotos: {
-    position: 'absolute', right: GUTTER - 4, bottom: 14, minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14,
-    borderRadius: Radius.pill, backgroundColor: '#FFFFFFEE',
+    position: 'absolute', right: GUTTER - 4, bottom: 14, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 16,
+    borderRadius: Radius.pill, backgroundColor: '#FFFFFFF2',
   },
   editPhotosText: { fontFamily: Fonts.bodyBold, fontSize: 14, color: Colors.primary },
-  floating: { position: 'absolute', left: GUTTER - 4, right: GUTTER - 4, flexDirection: 'row', justifyContent: 'space-between' },
-  floatingRight: { flexDirection: 'row', gap: 10 },
-  floatingButton: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#FFFFFFEE' },
+
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: GUTTER - 4, paddingBottom: 6 },
+  barOver: { position: 'absolute', top: 0, left: 0, right: 0, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: 'transparent' },
+  barSolid: { backgroundColor: Colors.background, borderBottomColor: Colors.border },
+  barButton: { width: 44, height: 44, borderRadius: 22, marginTop: 5 },
+  floatingButton: { backgroundColor: '#FFFFFFF2' },
+  barTitle: { ...Typography.navTitle, flex: 1, marginTop: 5 },
+  barSpace: { flex: 1 },
 
   body: { paddingHorizontal: GUTTER, paddingTop: Space.xl },
   title: Typography.pageTitle,
   tags: { flexDirection: 'row', gap: Space.sm, marginTop: 10 },
-  gift: { marginTop: Space.xl, marginLeft: 2 },
+  gift: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', maxWidth: '94%', gap: Space.sm, marginTop: Space.xl, marginLeft: 2 },
   facts: { marginTop: Space.xl, gap: 10 },
   fact: { flexDirection: 'row', alignItems: 'baseline' },
   factLabel: { ...Typography.label, fontSize: 15, width: 92 },
@@ -545,15 +463,21 @@ const styles = StyleSheet.create({
   bodyText: Typography.body,
   quiet: { ...Typography.body, fontSize: 15, lineHeight: 21, color: Colors.textSecondary },
 
-  material: { paddingVertical: Space.md, borderBottomWidth: 1, borderBottomColor: Colors.border },
-  materialMain: { minHeight: 44, justifyContent: 'center' },
+  material: { paddingBottom: 2, borderBottomWidth: 1, borderBottomColor: Colors.border },
+  materialInline: { flexDirection: 'row', alignItems: 'center' },
+  materialMain: { paddingTop: 14 },
+  materialMainInline: { flex: 1, paddingBottom: Space.md },
   materialName: { ...Typography.cardTitle, fontSize: 17, lineHeight: 22 },
-  materialActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
-  materialIcons: { flexDirection: 'row', marginRight: -10 },
-  used: { minHeight: 40, justifyContent: 'center', flexShrink: 1 },
-  usedText: { fontFamily: Fonts.bodyBold, fontSize: 15, color: Colors.primary },
+  materialActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  materialIcons: { flexDirection: 'row', marginRight: -12 },
+  materialIcon: { width: 44, height: 44 },
+  used: { minHeight: 44, minWidth: 44, justifyContent: 'center', flexShrink: 1 },
+  usedText: { fontFamily: Fonts.bodyBold, fontSize: 15, lineHeight: 20, color: Colors.primary },
   addMaterial: { marginTop: Space.lg },
+  retry: { alignSelf: 'flex-start', marginTop: Space.md },
+  materialsLoading: { alignSelf: 'flex-start', marginTop: Space.md },
   delete: { marginTop: Space.xl },
-  sheetSubtitle: { ...Typography.body, color: Colors.textSecondary, marginBottom: Space.lg },
-  units: { flexDirection: 'row', flexWrap: 'wrap', gap: Space.sm, marginBottom: Space.xl },
+
+  busy: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: Space.md, backgroundColor: '#FAF8F5E6' },
+  busyText: { ...Typography.cardTitle, color: Colors.textSecondary },
 });
