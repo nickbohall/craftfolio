@@ -213,9 +213,13 @@ function where(params: URLSearchParams, alias: string): string {
 }
 async function handleRest(table: string, url: URL, req: IncomingMessage, body: any, claims: Claims): Promise<Reply> {
   if (table.startsWith('rpc/')) {
-    const args = Object.entries(body ?? {}).map(([k, v]) => `${ident(k)} => ${lit(String(v))}`).join(', ');
-    const rows = await asCaller(claims, `select to_json(public.${ident(table.slice(4))}(${args}))::text as j`);
-    return { status: 200, raw: rows[0].j ?? 'null', type: 'application/json' };
+    const args = Object.entries(body ?? {}).map(([k, v]) => `${ident(k)} => ${v === null ? 'null' : lit(String(v))}`).join(', ');
+    const fn = table.slice(4);
+    const [meta] = await asAdmin(`select proretset as set from pg_proc where proname = ${lit(fn)} and pronamespace = 'public'::regnamespace`);
+    const rows = await asCaller(claims, meta?.set
+      ? `select coalesce(json_agg(z), '[]')::text as j from public.${ident(fn)}(${args}) z`
+      : `select to_json(public.${ident(fn)}(${args}))::text as j`);
+    return { status: 200, raw: rows[0].j || 'null', type: 'application/json' };
   }
   const q = url.searchParams; const t = `public.${ident(table)}`;
   const wantsRows = req.method === 'GET' || String(req.headers.prefer ?? '').includes('return=representation');

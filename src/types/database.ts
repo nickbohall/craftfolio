@@ -158,6 +158,7 @@ export type Database = {
           material_id: string
           project_id: string
           quantity_used: string | null
+          stash_deducted: number | null
           usage_notes: string | null
         }
         Insert: {
@@ -165,6 +166,7 @@ export type Database = {
           material_id: string
           project_id: string
           quantity_used?: string | null
+          stash_deducted?: number | null
           usage_notes?: string | null
         }
         Update: {
@@ -172,6 +174,7 @@ export type Database = {
           material_id?: string
           project_id?: string
           quantity_used?: string | null
+          stash_deducted?: number | null
           usage_notes?: string | null
         }
         Relationships: [
@@ -333,7 +336,9 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      use_material: { Args: { p_project: string; p_material: string; p_quantity?: string }; Returns: string }
+      set_material_use: { Args: { p_link: string; p_quantity: string }; Returns: { quantity_in_stash: number | null; stash_status: string }[] }
+      remove_material_use: { Args: { p_link: string; p_return: boolean }; Returns: undefined }
     }
     Enums: {
       [_ in never]: never

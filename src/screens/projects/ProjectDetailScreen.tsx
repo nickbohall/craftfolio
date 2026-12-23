@@ -17,6 +17,8 @@ import { getMaterialDisplayName } from '../../lib/materialUtils';
 import { getDefaultStashUnit, isNeedleType } from '../../lib/validation';
 import type { MaterialType } from '../../lib/validation';
 import { shareProject } from '../../lib/sharing';
+import { parseAmount } from '../../lib/forms';
+import { formatAmount, isCounted, quantityText, removeMaterialUse, roundAmount, setMaterialUse, toStashUnit } from '../../lib/stash';
 import { extractStoragePath } from '../../lib/storagePaths';
 
 const mascotIcon = require('../../../assets/images/mascot-icon.png');
@@ -56,6 +58,7 @@ type Material = {
 type ProjectMaterial = {
   id: string;
   quantity_used: string | null;
+  stash_deducted: number | null;
   materials: Material;
 };
 
@@ -100,7 +103,7 @@ export default function ProjectDetailScreen() {
 
     const materialsRes = await (supabase
       .from('project_materials') as any)
-      .select('id, quantity_used, materials(*)')
+      .select('id, quantity_used, stash_deducted, materials(*)')
       .eq('project_id', projectId);
 
     if (projectRes.data) {
@@ -147,25 +150,34 @@ export default function ProjectDetailScreen() {
     return null;
   }
 
-  function handleRemoveMaterial(projectMaterialId: string) {
-    Alert.alert(
-      'Remove Material',
-      'Remove this material from the project?',
-      [
+  function updateMaterial(materialId: string, changes: Partial<Material>) {
+    setMaterials((prev) => prev.map((pm) => (pm.materials.id === materialId ? { ...pm, materials: { ...pm.materials, ...changes } } : pm)));
+  }
+
+  function handleRemoveMaterial(pm: ProjectMaterial) {
+    const remove = async (returnToStash: boolean) => {
+      try {
+        await removeMaterialUse(pm.id, returnToStash);
+        setMaterials((prev) => prev.filter((other) => other.id !== pm.id));
+        fetchData();
+      } catch {
+        Alert.alert('Could not remove it', 'Check your connection and try again.');
+      }
+    };
+    const taken = pm.stash_deducted ?? 0;
+    const name = getMaterialTitle(pm.materials);
+    if (taken > 0) {
+      Alert.alert('Remove from project', `This project used ${formatAmount(taken, pm.materials.stash_unit)} of ${name} from your stash.`, [
         { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: async () => {
-            await supabase
-              .from('project_materials')
-              .delete()
-              .eq('id', projectMaterialId);
-            setMaterials((prev) => prev.filter((pm) => pm.id !== projectMaterialId));
-          },
-        },
-      ]
-    );
+        { text: 'Remove and put it back', onPress: () => remove(true) },
+        { text: 'Remove only', style: 'destructive', onPress: () => remove(false) },
+      ]);
+    } else {
+      Alert.alert('Remove from project', `Remove ${name}? It stays in your materials.`, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Remove', style: 'destructive', onPress: () => remove(false) },
+      ]);
+    }
   }
 
   function handleDeleteProject() {
@@ -218,7 +230,11 @@ export default function ProjectDetailScreen() {
   const [stashUnit, setStashUnit] = useState<string | null>(null);
   const [savingStash, setSavingStash] = useState(false);
 
+  const [amountError, setAmountError] = useState<string | null>(null);
+  const [savingAmount, setSavingAmount] = useState(false);
+
   function openAddToStash(mat: Material) {
+    setAmountError(null);
     const defaultUnit = getDefaultStashUnit(mat.material_type as MaterialType);
     setStashMaterial(mat);
     setStashQtyValue('');
@@ -227,50 +243,32 @@ export default function ProjectDetailScreen() {
 
   async function saveAddToStash() {
     if (!stashMaterial) return;
-    setSavingStash(true);
     const needle = isNeedleType(stashMaterial.material_type as MaterialType);
-    const qty = needle ? 1 : (stashQtyValue.trim() ? Number(stashQtyValue.trim()) : null);
-
-    if (!needle && (qty === null || isNaN(qty) || qty <= 0)) {
-      Alert.alert('Quantity required', 'Please enter a quantity to add to your stash.');
-      setSavingStash(false);
+    const amount = needle ? 1 : parseAmount(stashQtyValue);
+    if (!amount) {
+      setAmountError('Enter a number, like 2 or 2.5.');
       return;
     }
-
-    const updates: Record<string, any> = {
-      quantity_in_stash: needle ? 1 : qty,
-      stash_status: 'in_stash',
-    };
-    if (!needle && stashUnit) {
-      updates.stash_unit = stashUnit;
-    }
-
-    await supabase.from('materials').update(updates).eq('id', stashMaterial.id);
-
-    // Update local state so the icon fills immediately
-    setMaterials((prev) =>
-      prev.map((pm) =>
-        pm.materials.id === stashMaterial.id
-          ? { ...pm, materials: { ...pm.materials, quantity_in_stash: updates.quantity_in_stash, stash_unit: updates.stash_unit ?? pm.materials.stash_unit } }
-          : pm
-      )
-    );
-
+    setSavingStash(true);
+    const changes = { quantity_in_stash: roundAmount(amount), stash_status: 'in_stash' as const, stash_unit: (needle ? null : stashUnit) as any };
+    const { error } = await supabase.from('materials').update(changes).eq('id', stashMaterial.id);
     setSavingStash(false);
+    if (error) {
+      Alert.alert('Could not add to stash', 'Check your connection and try again.');
+      return;
+    }
+    updateMaterial(stashMaterial.id, changes);
     setStashMaterial(null);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
   }
 
   async function toggleFavorite(mat: Material) {
-    const newValue = !mat.is_favorited;
-    await supabase.from('materials').update({ is_favorited: newValue }).eq('id', mat.id);
-    setMaterials((prev) =>
-      prev.map((pm) =>
-        pm.materials.id === mat.id
-          ? { ...pm, materials: { ...pm.materials, is_favorited: newValue } }
-          : pm
-      )
-    );
+    updateMaterial(mat.id, { is_favorited: !mat.is_favorited });
+    const { error } = await supabase.from('materials').update({ is_favorited: !mat.is_favorited }).eq('id', mat.id);
+    if (error) {
+      updateMaterial(mat.id, { is_favorited: mat.is_favorited });
+      Alert.alert('Could not update favorites', 'Check your connection and try again.');
+    }
   }
 
   function parseStoredQuantity(stored: string | null): { value: string; unit: 'skeins' | 'grams' | 'yards' } {
@@ -283,82 +281,43 @@ export default function ProjectDetailScreen() {
   }
 
   function openEditQuantity(pm: ProjectMaterial) {
+    setAmountError(null);
     const parsed = parseStoredQuantity(pm.quantity_used);
     setEditingPm(pm);
     setEditQtyValue(parsed.value);
     setEditUsageUnit(pm.materials.material_type === 'yarn' ? parsed.unit : 'skeins');
   }
 
-  function convertToSkeins(value: number, unit: 'skeins' | 'grams' | 'yards', mat: Material): number | null {
-    if (unit === 'skeins') return value;
-    if (unit === 'grams') {
-      const wps = mat.weight_per_skein_grams;
-      if (!wps || wps <= 0) return null;
-      return value / wps;
-    }
-    if (unit === 'yards') {
-      const yps = mat.yardage_per_skein;
-      if (!yps || yps <= 0) return null;
-      return value / yps;
-    }
-    return value;
-  }
-
   async function saveEditQuantity() {
     if (!editingPm) return;
     const mat = editingPm.materials;
-    const rawValue = editQtyValue.trim();
-    const isYarnAltUnit = mat.material_type === 'yarn' && editUsageUnit !== 'skeins';
-
-    // Format stored string
-    const newQtyStr = rawValue
-      ? (isYarnAltUnit ? `${rawValue} ${editUsageUnit}` : rawValue)
-      : null;
-    const oldParsed = parseStoredQuantity(editingPm.quantity_used);
-
-    // Update project_materials row
-    await supabase
-      .from('project_materials')
-      .update({ quantity_used: newQtyStr })
-      .eq('id', editingPm.id);
-
-    // Stash delta: adjust if this is a stash material (not needle/hook)
-    const isStash = mat.quantity_in_stash != null;
-    const isNeedle = mat.material_type === 'needle' || mat.material_type === 'hook';
-    if (isStash && !isNeedle) {
-      const oldValue = oldParsed.value ? Number(oldParsed.value) : 0;
-      const newValue = rawValue ? Number(rawValue) : 0;
-
-      const oldSkeins = !isNaN(oldValue) && oldValue > 0
-        ? convertToSkeins(oldValue, oldParsed.unit, mat) ?? 0
-        : 0;
-      const newSkeins = !isNaN(newValue) && newValue > 0
-        ? convertToSkeins(newValue, editUsageUnit, mat)
-        : 0;
-
-      if (newSkeins === null) {
-        // Can't convert — warn
-        Alert.alert(
-          'Stash not updated',
-          `${editUsageUnit === 'grams' ? 'Weight' : 'Yardage'} per skein is not set, so your stash could not be adjusted.`
-        );
-      } else {
-        const delta = (newSkeins ?? 0) - oldSkeins;
-        if (!isNaN(delta) && delta !== 0) {
-          const currentStash = mat.quantity_in_stash ?? 0;
-          const updatedStash = Math.max(0, currentStash - delta);
-          const updates: any = { quantity_in_stash: updatedStash };
-          if (updatedStash === 0) updates.stash_status = 'used_up';
-          await supabase.from('materials').update(updates).eq('id', mat.id);
+    const amount = parseAmount(editQtyValue);
+    if (amount === undefined) {
+      setAmountError('Enter a number, like 2 or 2.5.');
+      return;
+    }
+    setSavingAmount(true);
+    try {
+      const quantity = quantityText(amount, editUsageUnit, mat.material_type);
+      const stock = await setMaterialUse(editingPm.id, quantity);
+      setMaterials((prev) => prev.map((pm) => (pm.id === editingPm.id ? { ...pm, quantity_used: quantity } : pm)));
+      updateMaterial(mat.id, { quantity_in_stash: stock.quantity_in_stash });
+      setEditingPm(null);
+      fetchData();
+      if (amount && isCounted(mat)) {
+        const needed = toStashUnit(amount, editUsageUnit, mat);
+        const had = roundAmount((mat.quantity_in_stash ?? 0) + (editingPm.stash_deducted ?? 0));
+        if (needed == null) {
+          Alert.alert('Stash not changed', `Add the ${editUsageUnit === 'grams' ? 'weight' : 'yardage'} per skein to this yarn to count ${editUsageUnit} against your stash.`);
+        } else if (needed > had) {
+          Alert.alert('That’s more than your stash had', `You had ${formatAmount(had, mat.stash_unit)}, so your stash is now at 0.`);
         }
       }
+    } catch {
+      Alert.alert('Could not save the amount', 'Check your connection and try again.');
+    } finally {
+      setSavingAmount(false);
     }
-
-    // Update local state
-    setMaterials((prev) =>
-      prev.map((pm) => pm.id === editingPm.id ? { ...pm, quantity_used: newQtyStr } : pm)
-    );
-    setEditingPm(null);
   }
 
   if (loading) {
@@ -476,7 +435,7 @@ export default function ProjectDetailScreen() {
                   <TouchableOpacity
                     style={styles.materialMain} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`Edit ${name}`}
                     onPress={() => navigation.navigate('AddMaterial', { projectId, materialId: mat.id })}
-                    onLongPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); handleRemoveMaterial(pm.id); }}
+                    onLongPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); handleRemoveMaterial(pm); }}
                   >
                     <Text style={styles.materialName}>{name}</Text>
                     <Text style={styles.quiet}>{[mat.color_name, spec].filter(Boolean).join(', ') || mat.material_type}</Text>
@@ -491,7 +450,7 @@ export default function ProjectDetailScreen() {
                         icon={mat.is_favorited ? 'heart' : 'heart-outline'} size={20} color={mat.is_favorited ? Colors.warning : Colors.textTertiary}
                         label={mat.is_favorited ? `Remove ${name} from favorites` : `Add ${name} to favorites`} onPress={() => toggleFavorite(mat)}
                       />
-                      <IconButton icon="close" size={20} color={Colors.textTertiary} label={`Remove ${name} from project`} onPress={() => handleRemoveMaterial(pm.id)} />
+                      <IconButton icon="close" size={20} color={Colors.textTertiary} label={`Remove ${name} from project`} onPress={() => handleRemoveMaterial(pm)} />
                     </View>
                   </View>
                 </View>
@@ -516,7 +475,7 @@ export default function ProjectDetailScreen() {
         {editingPm && (
           <>
             <Text style={styles.sheetSubtitle}>{getMaterialTitle(editingPm.materials)}</Text>
-            <Field label="Amount" value={editQtyValue} onChangeText={setEditQtyValue} placeholder="2.5" keyboardType="decimal-pad" autoFocus />
+            <Field label="Amount" value={editQtyValue} onChangeText={setEditQtyValue} error={amountError} placeholder="2.5" keyboardType="decimal-pad" autoFocus />
             {editingPm.materials.material_type === 'yarn' && (
               <View style={styles.units}>
                 {(['skeins', 'grams', 'yards'] as const).map((unit) => (
@@ -524,7 +483,7 @@ export default function ProjectDetailScreen() {
                 ))}
               </View>
             )}
-            <Button label="Save" onPress={saveEditQuantity} />
+            <Button label="Save" onPress={saveEditQuantity} loading={savingAmount} />
           </>
         )}
       </Sheet>
@@ -535,7 +494,7 @@ export default function ProjectDetailScreen() {
             <Text style={styles.sheetSubtitle}>{getMaterialTitle(stashMaterial)}</Text>
             {!isNeedleType(stashMaterial.material_type as MaterialType) && (
               <Field
-                label={`How much do you have${stashUnit ? `, in ${stashUnit}` : ''}?`} value={stashQtyValue} onChangeText={setStashQtyValue}
+                label={`How much do you have${stashUnit ? `, in ${stashUnit}` : ''}?`} value={stashQtyValue} onChangeText={setStashQtyValue} error={amountError}
                 placeholder="2" keyboardType="decimal-pad" autoFocus
               />
             )}
