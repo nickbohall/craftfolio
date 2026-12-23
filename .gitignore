@@ -45,3 +45,11 @@ supabase/.branches/
 /ios
 /android
 craftfolio-web/
+
+# browser test build
+e2e/dist*/
+e2e/.tmp/
+e2e/shots/
+test-results/
+playwright-report/
+e2e/hunt*/

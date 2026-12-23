@@ -1,1643 +1,508 @@
-import React, { useState, useEffect, useRef } from 'react';
-import * as Haptics from 'expo-haptics';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  ScrollView,
-  StyleSheet,
-  ActivityIndicator,
-  Modal,
-  FlatList,
-  SectionList,
-  Platform,
-  KeyboardAvoidingView,
-  Switch,
-  Alert,
-  Animated,
-} from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import * as ImagePicker from 'expo-image-picker';
-import { File as ExpoFile } from 'expo-file-system';
-import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
+import * as Crypto from 'expo-crypto';
+import * as Haptics from 'expo-haptics';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { Button, EmptyState, IconButton, NavAction, NavBar, OptionRow, PickerField, Sheet, Tag } from '../../components/ui';
+import { MaterialFields } from '../../components/materials/MaterialFields';
+import { MaterialPicker } from '../../components/materials/MaterialPicker';
+import { MaterialSwatch } from '../../components/materials/MaterialSwatch';
+import { StashFields, SwitchRow } from '../../components/materials/StashAmount';
+import { UseMaterial, UsedAmount } from '../../components/materials/UseMaterial';
+import { NUMBER_ERROR, blankForm, buildMaterial, formFields, formFromRecord, stockBeforeUse, usedText, withScan, withType } from '../../components/materials/form';
+import type { FieldKey, FormErrors, MaterialForm, MaterialRecord } from '../../components/materials/form';
+import { readLabel, takeLabelPhoto } from '../../components/materials/scanLabel';
 import { Colors } from '../../constants/colors';
-import { supabase } from '../../lib/supabase';
+import { Fonts, GUTTER, Radius, Space, Typography } from '../../constants/typography';
 import { useAuth } from '../../hooks/useAuth';
 import { usePremium } from '../../hooks/usePremium';
-import { getMaterialDisplayName } from '../../lib/materialUtils';
-import { getMaterialBadgeColors } from '../../lib/materialColors';
-import { getDefaultStashUnit, isNeedleType } from '../../lib/validation';
-import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useUnsavedChanges } from '../../hooks/useUnsavedChanges';
-import { track } from '../../lib/analytics';
-import type { MaterialType, YarnWeight, NeedleType, NeedleMaterial } from '../../types/database';
+import { parseAmount } from '../../lib/forms';
+import { MATERIAL_TYPES, materialLabel, typeGroup } from '../../lib/materialUtils';
+import { addMaterialToProject, formatAmount, isCounted, removeMaterialUse, setMaterialUse, tidy, toStashUnit } from '../../lib/stash';
+import type { UsageUnit } from '../../lib/stash';
+import { supabase } from '../../lib/supabase';
+import { isNeedleType } from '../../lib/validation';
+import type { MaterialType } from '../../types/database';
 
 type RootStackParamList = {
-  Tabs: undefined;
-  AddPhotos: undefined;
-  AddDetails: { photos: string[] };
   AddMaterial: { projectId: string; materialId?: string };
   Upgrade: undefined;
 };
-
 type Props = NativeStackScreenProps<RootStackParamList, 'AddMaterial'>;
 
-const MATERIAL_TYPES: { label: string; value: MaterialType }[] = [
-  { label: 'Yarn', value: 'yarn' },
-  { label: 'Thread / Floss', value: 'thread/floss' },
-  { label: 'Needle / Hook', value: 'needle' },
-  { label: 'Fabric', value: 'fabric' },
-  { label: 'Resin / Other', value: 'other' },
-];
+const OFFLINE = 'Check your connection and try again.';
 
-const YARN_WEIGHTS: YarnWeight[] = [
-  'Lace (0)', 'Fingering (1)', 'Sport (2)', 'DK (3)',
-  'Worsted (4)', 'Aran (5)', 'Bulky (6)', 'Super Bulky (7)', 'Jumbo (8)',
-];
-
-const NEEDLE_TYPES: { label: string; value: NeedleType }[] = [
-  { label: 'Straight', value: 'straight' },
-  { label: 'Circular', value: 'circular' },
-  { label: 'DPN', value: 'DPN' },
-  { label: 'Interchangeable', value: 'interchangeable' },
-  { label: 'Crochet Hook', value: 'crochet hook' },
-];
-
-const NEEDLE_MATERIALS: { label: string; value: NeedleMaterial }[] = [
-  { label: 'Bamboo', value: 'bamboo' },
-  { label: 'Metal', value: 'metal' },
-  { label: 'Wood', value: 'wood' },
-  { label: 'Plastic', value: 'plastic' },
-];
-
-type PickerConfig = {
-  title: string;
-  data: { label: string; value: string }[];
-  onSelect: (value: string) => void;
-  selected: string | null;
+/**
+ * One go at saving something. Its ids are made here and kept until it succeeds, so trying again after a lost reply
+ * finds what the first try saved instead of adding it twice.
+ */
+type Attempt = {
+  materialId: string; linkId: string;
+  /** The new material as last sent, with what is left of it. Set once it may exist. */
+  sent: Record<string, unknown> | null;
+  /** The project link may exist. */
+  linkSent: boolean;
 };
+const newAttempt = (): Attempt => ({ materialId: Crypto.randomUUID(), linkId: Crypto.randomUUID(), sent: null, linkSent: false });
 
+const formLabel = (f: MaterialForm) => materialLabel({ ...f, needle_size_mm: parseAmount(f.needle_size_mm) || null });
+
+/** Saves a new material under its id, or updates it if an earlier try got through. */
+async function writeMaterial(id: string, userId: string, row: Record<string, unknown>) {
+  const { error } = await supabase.from('materials').insert({ ...row, id, user_id: userId } as any);
+  if (!error) return;
+  if (error.code !== '23505') throw error;
+  const { error: failed } = await supabase.from('materials').update(row as any).eq('id', id);
+  if (failed) throw failed;
+}
+
+/**
+ * Tidies up after a try that failed and was given up on: it may have been saved in part. Best effort.
+ * With `keep`, a material meant for the stash stays there.
+ */
+async function abandon({ materialId, linkId, sent, linkSent }: Attempt, projectId: string, keep = true) {
+  try {
+    if (linkSent) await removeMaterialUse(linkId, !sent);
+    if (!sent) return;
+    if (keep && projectId && sent.quantity_in_stash != null) {
+      // They wanted it in the stash, so it stays, with the amount they said is left.
+      await supabase.from('materials').update({ quantity_in_stash: sent.quantity_in_stash, stash_status: sent.stash_status } as any).eq('id', materialId);
+    } else {
+      await supabase.from('materials').delete().eq('id', materialId);
+    }
+  } catch {
+    // Still offline. It stays under All, where it can be deleted.
+  }
+}
+
+/**
+ * Three jobs, depending on where it was opened from:
+ * the stash tab (add to the stash), a project (add or reuse a material), or an existing material (edit).
+ */
 export default function AddMaterialScreen({ route, navigation }: Props) {
   const { projectId, materialId } = route.params;
-  const isEditing = !!materialId;
+  const editing = !!materialId;
+  const toStash = !projectId && !editing;
   const { user } = useAuth();
-  const { isPremium } = usePremium();
-  const [scanning, setScanning] = useState(false);
-  const [loadingExisting, setLoadingExisting] = useState(isEditing);
+  const { isPremium, whenReady } = usePremium();
+  const insets = useSafeAreaInsets();
+  const { width, fontScale } = useWindowDimensions();
 
-  const [materialType, setMaterialType] = useState<MaterialType | null>(null);
-  const [brand, setBrand] = useState('');
-  const [name, setName] = useState('');
-  const [colorName, setColorName] = useState('');
-  const [colorCode, setColorCode] = useState('');
-  const [dyeLot, setDyeLot] = useState('');
-  const [fiberContent, setFiberContent] = useState('');
-  const [yarnWeight, setYarnWeight] = useState<YarnWeight | null>(null);
-  const [yardagePerSkein, setYardagePerSkein] = useState('');
-  const [weightPerSkeinGrams, setWeightPerSkeinGrams] = useState('');
-  const [needleType, setNeedleType] = useState<NeedleType | null>(null);
-  const [needleSizeMm, setNeedleSizeMm] = useState('');
-  const [needleSizeUs, setNeedleSizeUs] = useState('');
-  const [needleMaterial, setNeedleMaterial] = useState<NeedleMaterial | null>(null);
-  const [cableLengthInches, setCableLengthInches] = useState('');
-  const [notes, setNotes] = useState('');
-  const [collection, setCollection] = useState('');
-  const [isFavorited, setIsFavorited] = useState(false);
+  const [form, setForm] = useState<MaterialForm>(() => blankForm(toStash));
+  // What the form looked like when it was last loaded or saved; anything else is an unsaved change.
+  const [baseline, setBaseline] = useState(form);
+  const saved = editing ? baseline : null;
+  const [favorite, setFavorite] = useState(false);
+  const [load, setLoad] = useState<'loading' | 'failed' | 'ready'>(editing ? 'loading' : 'ready');
+
+  const [errors, setErrors] = useState<FormErrors>({});
+  const [message, setMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [picker, setPicker] = useState<PickerConfig | null>(null);
-  const [bulkMode, setBulkMode] = useState(false);
-  const [bulkSaveCount, setBulkSaveCount] = useState(0);
-  const bulkToastOpacity = useRef(new Animated.Value(0)).current;
-  const bulkToastLastName = useRef('');
+  const busy = useRef(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanned, setScanned] = useState(false);
+  const [showMore, setShowMore] = useState(false);
+  const [choosingType, setChoosingType] = useState(false);
 
-  // Stash mode: automatic based on context. No project = stash. Has project = project material.
-  const isStashMode = !projectId && !isEditing;
-  const [stashQuantity, setStashQuantity] = useState('');
-  const [stashUnit, setStashUnit] = useState<string | null>(null);
-  const [stashUnitPickerVisible, setStashUnitPickerVisible] = useState(false);
+  const [bulk, setBulk] = useState(false);
+  const [bulkSaved, setBulkSaved] = useState<{ name: string; count: number } | null>(null);
+  // One for the form and one for a material picked from the saved ones. Leaving with either unfinished tidies it up.
+  const making = useRef<Attempt>(null as unknown as Attempt);
+  making.current ??= newAttempt();
+  const using = useRef<Attempt>(null as unknown as Attempt);
+  using.current ??= newAttempt();
+  useEffect(() => () => {
+    if (making.current.sent || using.current.linkSent) tidy(Promise.all([abandon(making.current, projectId), abandon(using.current, projectId)]));
+  }, [projectId]);
 
-  // Stash picker (add from stash flow)
-  const [stashPickerVisible, setStashPickerVisible] = useState(false);
-  const [stashItems, setStashItems] = useState<any[]>([]);
-  const [loadingStash, setLoadingStash] = useState(false);
-  const [stashSearch, setStashSearch] = useState('');
-  const [selectedFromStash, setSelectedFromStash] = useState(false);
-  const [selectedStashMaterialId, setSelectedStashMaterialId] = useState<string | null>(null);
-  const [selectedStashUnit, setSelectedStashUnit] = useState<string | null>(null);
-  const [quantityUsed, setQuantityUsed] = useState('');
-  const [usageUnit, setUsageUnit] = useState<'skeins' | 'grams' | 'yards'>('skeins');
-  const [usageUnitPickerVisible, setUsageUnitPickerVisible] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<MaterialRecord | null>(null);
+  const [used, setUsed] = useState('');
+  const [usedUnit, setUsedUnit] = useState<UsageUnit>('skeins');
+  const [usedError, setUsedError] = useState<string | null>(null);
 
-  const isDirty = !isEditing && (!!materialType || brand.length > 0 || name.length > 0 || colorName.length > 0 || notes.length > 0);
-  const allowNavigation = useUnsavedChanges(isDirty);
+  const dirty = load === 'ready' && (!!picked || !!used.trim() || JSON.stringify(form) !== JSON.stringify(baseline));
+  const allowNavigation = useUnsavedChanges(dirty, saving);
 
-  // Favorites picker
-  const [favoritesVisible, setFavoritesVisible] = useState(false);
-  const [favorites, setFavorites] = useState<any[]>([]);
-  const [loadingFavorites, setLoadingFavorites] = useState(false);
+  const fetchMaterial = useCallback(async () => {
+    if (!materialId) return;
+    setLoad('loading');
+    const { data, error } = await supabase.from('materials').select('*').eq('id', materialId).single();
+    if (error || !data) return setLoad('failed');
+    const loaded = formFromRecord(data as MaterialRecord);
+    setForm(loaded);
+    setBaseline(loaded);
+    setFavorite(!!data.is_favorited);
+    setShowMore(formFields(loaded).more.some((key) => loaded[key]));
+    setLoad('ready');
+  }, [materialId]);
+  useEffect(() => { fetchMaterial(); }, [fetchMaterial]);
 
-  async function openFavoritesPicker() {
-    setLoadingFavorites(true);
-    setFavoritesVisible(true);
-    const { data } = await supabase
-      .from('materials')
-      .select('id, material_type, brand, name, color_name, needle_type, needle_material, needle_size_mm')
-      .eq('user_id', user!.id)
-      .eq('is_favorited', true)
-      .order('created_at', { ascending: false });
-    setFavorites(data ?? []);
-    setLoadingFavorites(false);
-  }
-
-  async function handlePickFavorite(materialId: string) {
-    setFavoritesVisible(false);
-    allowNavigation();
+  /** Runs one write at a time. The screen stays put, and usable, if it fails. */
+  async function run(failure: string, write: () => Promise<void>) {
+    if (busy.current) return;
+    busy.current = true;
     setSaving(true);
-    const { error: joinError } = await supabase
-      .from('project_materials')
-      .insert({ project_id: projectId, material_id: materialId });
-    setSaving(false);
-    if (joinError) {
-      setError(joinError.message);
-      return;
+    setMessage(null);
+    try {
+      await write();
+    } catch {
+      setMessage(`${failure} ${OFFLINE}`);
+    } finally {
+      busy.current = false;
+      setSaving(false);
     }
+  }
+  function leave() {
+    allowNavigation();
     navigation.goBack();
   }
 
-  // Stash picker
-  async function openStashPicker() {
-    setLoadingStash(true);
-    setStashPickerVisible(true);
-    setStashSearch('');
-    const { data } = await supabase
-      .from('materials')
-      .select('*')
-      .eq('user_id', user!.id)
-      .not('quantity_in_stash', 'is', null)
-      .neq('stash_status', 'used_up')
-      .order('material_type')
-      .order('created_at', { ascending: false });
-    setStashItems(data ?? []);
-    setLoadingStash(false);
+  const type = MATERIAL_TYPES.find((t) => form.material_type && t.value === typeGroup(form.material_type));
+  const several = bulk && !isNeedleType(form.material_type);
+  /** The material being edited, as it was saved. */
+  const name = formLabel(baseline);
+
+  function setField(key: FieldKey, value: string) {
+    setForm((f) => ({ ...f, [key]: value }));
+    setErrors((e) => ({ ...e, [key]: undefined }));
+    setMessage(null);
+  }
+  function setStash(next: MaterialForm) {
+    setForm(next);
+    setErrors((e) => ({ ...e, amount: undefined }));
+    setMessage(null);
+  }
+  function chooseType(type: MaterialType) {
+    setForm((f) => withType(f, type, saved));
+    setErrors({});
+    setMessage(null);
+    setChoosingType(false);
   }
 
-  function handlePickFromStash(mat: any) {
-    setStashPickerVisible(false);
-    setSelectedFromStash(true);
-    setSelectedStashMaterialId(mat.id);
-    setSelectedStashUnit(mat.stash_unit ?? null);
-    setQuantityUsed('');
-    setUsageUnit('skeins');
-
-    // Pre-fill ALL fields
-    if (mat.material_type) setMaterialType(mat.material_type as MaterialType);
-    if (mat.brand) setBrand(mat.brand); else setBrand('');
-    if (mat.name) setName(mat.name); else setName('');
-    if (mat.color_name) setColorName(mat.color_name); else setColorName('');
-    if (mat.color_code) setColorCode(mat.color_code); else setColorCode('');
-    if (mat.dye_lot) setDyeLot(mat.dye_lot); else setDyeLot('');
-    if (mat.fiber_content) setFiberContent(mat.fiber_content); else setFiberContent('');
-    if (mat.yarn_weight) setYarnWeight(mat.yarn_weight as YarnWeight); else setYarnWeight(null);
-    if (mat.yardage_per_skein != null) setYardagePerSkein(String(mat.yardage_per_skein)); else setYardagePerSkein('');
-    if (mat.weight_per_skein_grams != null) setWeightPerSkeinGrams(String(mat.weight_per_skein_grams)); else setWeightPerSkeinGrams('');
-    if (mat.needle_type) setNeedleType(mat.needle_type as NeedleType); else setNeedleType(null);
-    if (mat.needle_size_mm != null) setNeedleSizeMm(String(mat.needle_size_mm)); else setNeedleSizeMm('');
-    if (mat.needle_size_us) setNeedleSizeUs(mat.needle_size_us); else setNeedleSizeUs('');
-    if (mat.needle_material) setNeedleMaterial(mat.needle_material as NeedleMaterial); else setNeedleMaterial(null);
-    if (mat.cable_length_inches != null) setCableLengthInches(String(mat.cable_length_inches)); else setCableLengthInches('');
-    if (mat.notes) setNotes(mat.notes); else setNotes('');
-    if (mat.collection) setCollection(mat.collection); else setCollection('');
-    setIsFavorited(!!mat.is_favorited);
-    // Stash fields pre-fill
-    if (mat.quantity_in_stash != null) {
-      setStashQuantity(String(mat.quantity_in_stash));
-      setStashUnit(mat.stash_unit ?? null);
-    }
-  }
-
-  async function decrementStash(matId: string, used: number) {
-    const { data: mat } = await supabase
-      .from('materials')
-      .select('material_type, quantity_in_stash, stash_unit, stash_status')
-      .eq('id', matId)
-      .single();
-
-    if (!mat) return;
-    if (mat.material_type === 'needle' || mat.material_type === 'hook') return;
-    if (mat.quantity_in_stash == null) return;
-
-    const current = mat.quantity_in_stash as number;
-    const newQty = current - used;
-
-    if (newQty < 0) {
-      const unitLabel = mat.stash_unit ?? 'units';
-      return new Promise<void>((resolve) => {
-        Alert.alert(
-          'Not enough in stash',
-          `You only have ${current} ${unitLabel} but used ${used}. Your stash will be updated to 0.`,
-          [{
-            text: 'OK',
-            onPress: async () => {
-              await supabase.from('materials').update({
-                quantity_in_stash: 0,
-                stash_status: 'used_up',
-              }).eq('id', matId);
-              resolve();
-            },
-          }]
-        );
-      });
-    }
-
-    if (newQty === 0) {
-      return new Promise<void>((resolve) => {
-        Alert.alert(
-          'Last one used!',
-          `You've used your last ${mat.stash_unit ?? 'unit'}! Mark as Used Up?`,
-          [
-            {
-              text: 'Keep in Stash',
-              onPress: async () => {
-                await supabase.from('materials').update({ quantity_in_stash: 0 }).eq('id', matId);
-                resolve();
-              },
-            },
-            {
-              text: 'Mark as Used Up',
-              onPress: async () => {
-                await supabase.from('materials').update({
-                  quantity_in_stash: 0,
-                  stash_status: 'used_up',
-                }).eq('id', matId);
-                resolve();
-              },
-            },
-          ]
-        );
-      });
-    }
-
-    await supabase.from('materials').update({ quantity_in_stash: newQty }).eq('id', matId);
-  }
-
-  // Load existing material for editing
-  useEffect(() => {
-    if (!materialId) return;
-    async function fetchMaterial() {
-      const { data: rawData } = await supabase
-        .from('materials')
-        .select('*')
-        .eq('id', materialId!)
-        .single();
-
-      const data = rawData as any;
-      if (data) {
-        if (data.material_type) setMaterialType(data.material_type as MaterialType);
-        if (data.brand) setBrand(data.brand);
-        if (data.name) setName(data.name);
-        if (data.color_name) setColorName(data.color_name);
-        if (data.color_code) setColorCode(data.color_code);
-        if (data.dye_lot) setDyeLot(data.dye_lot);
-        if (data.fiber_content) setFiberContent(data.fiber_content);
-        if (data.yarn_weight) setYarnWeight(data.yarn_weight as YarnWeight);
-        if (data.yardage_per_skein != null) setYardagePerSkein(String(data.yardage_per_skein));
-        if (data.weight_per_skein_grams != null) setWeightPerSkeinGrams(String(data.weight_per_skein_grams));
-        if (data.needle_type) setNeedleType(data.needle_type as NeedleType);
-        if (data.needle_size_mm != null) setNeedleSizeMm(String(data.needle_size_mm));
-        if (data.needle_size_us) setNeedleSizeUs(data.needle_size_us);
-        if (data.needle_material) setNeedleMaterial(data.needle_material as NeedleMaterial);
-        if (data.cable_length_inches != null) setCableLengthInches(String(data.cable_length_inches));
-        if (data.notes) setNotes(data.notes);
-        if (data.collection) setCollection(data.collection);
-        setIsFavorited(!!data.is_favorited);
-        // Stash pre-fill for editing
-        if (data.quantity_in_stash != null) {
-          setStashQuantity(String(data.quantity_in_stash));
-          setStashUnit(data.stash_unit ?? null);
-        }
-      }
-      setLoadingExisting(false);
-    }
-    fetchMaterial();
-  }, [materialId]);
-
-  async function handleScan() {
-    if (!isPremium) {
-      navigation.navigate('Upgrade');
-      return;
-    }
-
-    // Let user choose camera or gallery
-    const { status } = await ImagePicker.requestCameraPermissionsAsync();
-    const useCamera = status === 'granted';
-
-    const pickerOpts: ImagePicker.ImagePickerOptions = {
-      mediaTypes: ['images'],
-      quality: 0.5,
-      allowsEditing: false,
-    };
-
-    const result = useCamera
-      ? await ImagePicker.launchCameraAsync(pickerOpts)
-      : await ImagePicker.launchImageLibraryAsync(pickerOpts);
-
-    if (result.canceled || !result.assets?.[0]) return;
-
-    setScanning(true);
+  async function scan() {
+    if (!(await whenReady())) return navigation.navigate('Upgrade');
     try {
-      const asset = result.assets[0];
-      // Resize to max 1200px wide, keep quality high for label text
-      const manipulated = await manipulateAsync(
-        asset.uri,
-        [{ resize: { width: 1200 } }],
-        { compress: 0.9, format: SaveFormat.JPEG }
-      );
-      const file = new ExpoFile(manipulated.uri);
-      const arrayBuffer = await file.arrayBuffer();
-      const bytes = new Uint8Array(arrayBuffer);
-      let binary = '';
-      for (let i = 0; i < bytes.length; i++) {
-        binary += String.fromCharCode(bytes[i]);
-      }
-      const base64 = btoa(binary);
-      const mime_type = 'image/jpeg';
-
-      if (__DEV__) console.log('Scan: sending image, size:', base64.length);
-      const { data: rawData, error: fnError } = await supabase.functions.invoke('scan-material-label', {
-        body: { image_base64: base64, mime_type },
-      });
-
-      // data may be a string or object depending on Supabase client version
-      const data = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
-
-      if (__DEV__) console.log('Scan response:', JSON.stringify(data));
-      if (__DEV__) console.log('Scan error:', fnError?.message ?? fnError);
-
-      if (fnError || !data) {
-        setScanning(false);
-        return;
-      }
-
-      track('label_scanned');
-
-      // Pre-fill fields from scan results
-      if (data.material_type) {
-        const validTypes: MaterialType[] = ['yarn', 'thread/floss', 'needle', 'fabric', 'other'];
-        if (validTypes.includes(data.material_type)) {
-          setMaterialType(data.material_type as MaterialType);
-        }
-      }
-      if (data.brand) setBrand(data.brand);
-      if (data.color_name) setColorName(data.color_name);
-      if (data.color_code) setColorCode(data.color_code);
-      if (data.fiber_content) setFiberContent(data.fiber_content);
-      if (data.yarn_weight) {
-        const match = YARN_WEIGHTS.find((w) => w === data.yarn_weight);
-        if (match) setYarnWeight(match);
-      }
-      if (data.needle_size_mm) setNeedleSizeMm(String(data.needle_size_mm));
-      if (data.needle_size_us) setNeedleSizeUs(data.needle_size_us);
+      const photo = await takeLabelPhoto();
+      if (!photo) return;
+      setScanning(true);
+      setScanned(false);
+      const result = await readLabel(photo);
+      if (!result || Object.values(result).every((v) => v == null)) return;
+      setForm((f) => withScan(f, result, saved));
+      setErrors({});
+      setShowMore(true);
+      setScanned(true);
     } catch {
-      // Silent fallback — no error shown to user
+      // A scan that doesn't work is not an error: they type it in instead.
     } finally {
       setScanning(false);
     }
   }
 
-  type StashUnitValue = 'skeins' | 'cards' | 'yards' | 'pieces' | null;
+  async function save() {
+    if (!user || !form.material_type) return;
+    const { errors: found, values } = buildMaterial(form, saved, !!projectId);
+    const amount = projectId && !editing && !isNeedleType(form.material_type) ? parseAmount(used) : null;
+    const badAmount = amount === undefined || amount === 0;
+    setErrors(found);
+    setUsedError(badAmount ? NUMBER_ERROR : null);
+    if (Object.keys(found).length > 0 || badAmount) {
+      if (formFields(form).more.some((key) => found[key])) setShowMore(true);
+      setMessage(found.blank ?? 'Check the fields marked in red.');
+      return;
+    }
+    await run('Couldn’t save.', async () => {
+      if (materialId) {
+        const { error } = await supabase.from('materials').update(values as any).eq('id', materialId);
+        if (error) throw error;
+        return leave();
+      }
+      const attempt = making.current;
+      // If an earlier try got as far as the project, undo that first: the stock below is what there was before any was used.
+      if (attempt.linkSent) await removeMaterialUse(attempt.linkId, false);
+      attempt.linkSent = false;
+      attempt.sent = values;
+      await writeMaterial(attempt.materialId, user.id, { ...values, ...stockBeforeUse(values, amount, usedUnit), is_favorited: favorite });
+      if (projectId) {
+        attempt.linkSent = true;
+        const text = usedText(amount, usedUnit, { material_type: form.material_type, stash_unit: values.stash_unit as string | null });
+        await addMaterialToProject(attempt.linkId, projectId, attempt.materialId, text);
+      }
+      making.current = newAttempt();
+      if (!several) return leave();
 
-  function getStashFields(): { quantity_in_stash: number | null; stash_unit: StashUnitValue; stash_status: 'in_stash' | 'used_up' | 'reserved' } {
-    if (!isStashMode) {
-      return { quantity_in_stash: null, stash_unit: null, stash_status: 'in_stash' };
-    }
-    if (isNeedleType(materialType)) {
-      return { quantity_in_stash: 0, stash_unit: null, stash_status: 'in_stash' };
-    }
-    const qty = stashQuantity ? Number(stashQuantity) : 0;
-    const rawUnit = stashUnit ?? getDefaultStashUnit(materialType);
-    const validUnits: StashUnitValue[] = ['skeins', 'cards', 'yards', 'pieces', null];
-    const unit: StashUnitValue = validUnits.includes(rawUnit as StashUnitValue) ? rawUnit as StashUnitValue : null;
-    return { quantity_in_stash: qty, stash_unit: unit, stash_status: 'in_stash' };
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setUsed('');
+      const next = { ...form, color_name: '', color_code: '', dye_lot: '', collection: '' };
+      setForm(next);
+      setBaseline(next);
+      setScanned(false);
+      const color = [form.color_code, form.color_name].map((s) => s.trim());
+      if (type?.value !== 'thread/floss') color.reverse();
+      setBulkSaved((b) => ({ name: color.filter(Boolean).join(' ') || formLabel(form), count: (b?.count ?? 0) + 1 }));
+    });
   }
 
-  function resetForBulkAdd() {
-    // Capture what was just saved for the toast
-    const savedName = [colorName, colorCode].filter(Boolean).join(' — ') || 'Material';
-    bulkToastLastName.current = savedName;
-
-    setColorName('');
-    setColorCode('');
-    setDyeLot('');
-    setCollection('');
-    setError(null);
-    setBulkSaveCount((c) => c + 1);
-
-    // Haptic + animated toast
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    bulkToastOpacity.setValue(1);
-    Animated.timing(bulkToastOpacity, {
-      toValue: 0,
-      duration: 600,
-      delay: 2000,
-      useNativeDriver: true,
-    }).start();
-  }
-
-  async function handleSave() {
-    if (!materialType || !user) return;
-
-    allowNavigation();
-    setSaving(true);
-    setError(null);
-
-    // Stash flow: link existing material to project, decrement, done
-    if (selectedFromStash && selectedStashMaterialId && projectId) {
-      const rawQty = quantityUsed.trim();
-      // Store what the user entered for their reference (e.g. "150 grams")
-      const qtyUsedStr = rawQty
-        ? (usageUnit !== 'skeins' && materialType === 'yarn' ? `${rawQty} ${usageUnit}` : rawQty)
-        : null;
-
-      const { error: joinError } = await supabase
-        .from('project_materials')
-        .insert({
-          project_id: projectId,
-          material_id: selectedStashMaterialId,
-          quantity_used: qtyUsedStr,
-        });
-
-      if (joinError) {
-        setError(joinError.message);
-        setSaving(false);
-        return;
-      }
-
-      // Auto-decrement: convert to skeins if needed
-      if (rawQty && !isNeedleType(materialType)) {
-        const enteredValue = Number(rawQty);
-        if (!isNaN(enteredValue) && enteredValue > 0) {
-          let skeinsUsed = enteredValue;
-
-          if (materialType === 'yarn' && usageUnit === 'grams') {
-            const wps = weightPerSkeinGrams ? Number(weightPerSkeinGrams) : 0;
-            if (wps > 0) {
-              skeinsUsed = enteredValue / wps;
-            } else {
-              // Can't convert — warn and skip decrement
-              Alert.alert(
-                'Stash not updated',
-                'Weight per skein is not set on this material, so your stash could not be adjusted. You can edit the material to add this info.'
-              );
-              setSaving(false);
-              navigation.goBack();
-              return;
-            }
-          } else if (materialType === 'yarn' && usageUnit === 'yards') {
-            const yps = yardagePerSkein ? Number(yardagePerSkein) : 0;
-            if (yps > 0) {
-              skeinsUsed = enteredValue / yps;
-            } else {
-              Alert.alert(
-                'Stash not updated',
-                'Yardage per skein is not set on this material, so your stash could not be adjusted. You can edit the material to add this info.'
-              );
-              setSaving(false);
-              navigation.goBack();
-              return;
-            }
-          }
-
-          await decrementStash(selectedStashMaterialId, skeinsUsed);
-        }
-      }
-
+  /** Opens the saved materials. What a failed try half saved goes first (it is still in the form), so it can't be picked and then tidied away. */
+  async function openPicker() {
+    const attempt = making.current;
+    if (busy.current) return;
+    if (attempt.sent) {
+      making.current = newAttempt();
+      busy.current = true;
+      setSaving(true);
+      await abandon(attempt, projectId, false);
+      busy.current = false;
       setSaving(false);
-      navigation.goBack();
-      return;
     }
-
-    const stashFields = getStashFields();
-    const materialData = {
-      material_type: materialType,
-      brand: brand.trim() || null,
-      name: name.trim() || null,
-      color_name: colorName.trim() || null,
-      color_code: colorCode.trim() || null,
-      dye_lot: dyeLot.trim() || null,
-      fiber_content: fiberContent.trim() || null,
-      yarn_weight: yarnWeight,
-      yardage_per_skein: yardagePerSkein ? Number(yardagePerSkein) : null,
-      weight_per_skein_grams: weightPerSkeinGrams ? Number(weightPerSkeinGrams) : null,
-      needle_type: needleType,
-      needle_size_mm: needleSizeMm ? Number(needleSizeMm) : null,
-      needle_size_us: needleSizeUs.trim() || null,
-      needle_material: needleMaterial,
-      cable_length_inches: cableLengthInches ? Number(cableLengthInches) : null,
-      notes: notes.trim() || null,
-      collection: collection.trim() || null,
-      is_favorited: isFavorited,
-      ...stashFields,
-    };
-
-    if (isEditing) {
-      const { error: updateError } = await supabase
-        .from('materials')
-        .update(materialData)
-        .eq('id', materialId!);
-
-      if (updateError) {
-        setError(updateError.message);
-        setSaving(false);
-        return;
-      }
-
-      navigation.goBack();
-      return;
-    }
-
-    // Insert new material
-    const { data: material, error: matError } = await supabase
-      .from('materials')
-      .insert({ ...materialData, user_id: user.id })
-      .select('id')
-      .single();
-
-    if (matError || !material) {
-      setError(matError?.message ?? 'Failed to save material');
-      setSaving(false);
-      return;
-    }
-
-    // Link to project if we have a real projectId
-    if (projectId) {
-      const { error: joinError } = await supabase
-        .from('project_materials')
-        .insert({
-          project_id: projectId,
-          material_id: material.id,
-        });
-
-      if (joinError) {
-        setError(joinError.message);
-        setSaving(false);
-        return;
-      }
-    }
-
-    setSaving(false);
-
-    // Bulk mode: reset color fields and stay on form
-    if (!isEditing && bulkMode) {
-      resetForBulkAdd();
-      return;
-    }
-
-    navigation.goBack();
+    setPicking(true);
   }
 
-  function renderField(label: string, value: string, onChangeText: (t: string) => void, opts?: { placeholder?: string; numeric?: boolean }) {
-    return (
-      <View key={label}>
-        <Text style={styles.label}>{label}</Text>
-        <TextInput
-          style={styles.input}
-          value={value}
-          onChangeText={onChangeText}
-          placeholder={opts?.placeholder ?? label}
-          placeholderTextColor={Colors.textSecondary}
-          keyboardType={opts?.numeric ? 'decimal-pad' : 'default'}
-        />
-      </View>
-    );
+  function pick(m: MaterialRecord | null) {
+    abandon(using.current, projectId);
+    using.current = newAttempt();
+    setPicking(!m);
+    setPicked(m);
+    setUsed('');
+    setUsedUnit('skeins');
+    setUsedError(null);
+    setMessage(null);
   }
-
-  function renderPickerField(label: string, displayValue: string | null, config: PickerConfig) {
-    return (
-      <View key={label}>
-        <Text style={styles.label}>{label}</Text>
-        <TouchableOpacity
-          style={styles.pickerButton}
-          onPress={() => setPicker(config)}
-        >
-          <Text style={[styles.pickerButtonText, !displayValue && styles.placeholderText]}>
-            {displayValue ?? `Select ${label.toLowerCase()}`}
-          </Text>
-          <Text style={styles.chevron}>›</Text>
-        </TouchableOpacity>
-      </View>
-    );
-  }
-
-  function renderFields() {
-    if (!materialType) return null;
-
-    switch (materialType) {
-      case 'yarn':
-        return (
-          <>
-            {renderField('Brand', brand, setBrand)}
-            {renderField('Yarn Line', name, setName)}
-            {renderField('Color Name', colorName, setColorName)}
-            {renderField('Color Code', colorCode, setColorCode)}
-            {renderField('Dye Lot', dyeLot, setDyeLot)}
-            {renderField('Fiber Content', fiberContent, setFiberContent, { placeholder: 'e.g. 100% merino wool' })}
-            {renderPickerField('Yarn Weight', yarnWeight, {
-              title: 'Yarn Weight',
-              data: YARN_WEIGHTS.map((w) => ({ label: w, value: w })),
-              onSelect: (v) => setYarnWeight(v as YarnWeight),
-              selected: yarnWeight,
-            })}
-            {renderField('Yardage per Skein', yardagePerSkein, setYardagePerSkein, { numeric: true })}
-            {renderField('Weight per Skein (grams)', weightPerSkeinGrams, setWeightPerSkeinGrams, { numeric: true })}
-          </>
-        );
-      case 'thread/floss':
-        return (
-          <>
-            {renderField('Brand', brand, setBrand)}
-            {renderField('Line', name, setName, { placeholder: 'e.g. Mouliné Spécial' })}
-            {renderField('Collection', collection, setCollection, { placeholder: 'e.g. Coloris' })}
-            {renderField('Color Name', colorName, setColorName)}
-            {renderField('Color Code', colorCode, setColorCode, { placeholder: 'e.g. DMC #321' })}
-            {renderField('Dye Lot', dyeLot, setDyeLot)}
-            {renderField('Fiber Content', fiberContent, setFiberContent)}
-            {renderField('Notes', notes, setNotes)}
-          </>
-        );
-      case 'needle':
-        return (
-          <>
-            {renderPickerField('Needle Type', NEEDLE_TYPES.find((n) => n.value === needleType)?.label ?? null, {
-              title: 'Needle Type',
-              data: NEEDLE_TYPES,
-              onSelect: (v) => setNeedleType(v as NeedleType),
-              selected: needleType,
-            })}
-            {renderField('Size (mm)', needleSizeMm, setNeedleSizeMm, { numeric: true })}
-            {renderField('Size (US)', needleSizeUs, setNeedleSizeUs, { placeholder: 'e.g. US 7' })}
-            {renderPickerField('Material', NEEDLE_MATERIALS.find((n) => n.value === needleMaterial)?.label ?? null, {
-              title: 'Needle Material',
-              data: NEEDLE_MATERIALS,
-              onSelect: (v) => setNeedleMaterial(v as NeedleMaterial),
-              selected: needleMaterial,
-            })}
-            {needleType === 'circular' &&
-              renderField('Cable Length (inches)', cableLengthInches, setCableLengthInches, { numeric: true })}
-          </>
-        );
-      case 'fabric':
-        return (
-          <>
-            {renderField('Brand', brand, setBrand)}
-            {renderField('Color Name', colorName, setColorName)}
-            {renderField('Fiber Content', fiberContent, setFiberContent)}
-            {renderField('Notes', notes, setNotes)}
-          </>
-        );
-      case 'other':
-        return (
-          <>
-            {renderField('Brand', brand, setBrand)}
-            {renderField('Color Name', colorName, setColorName)}
-            {renderField('Notes', notes, setNotes)}
-          </>
-        );
-      default:
-        return null;
-    }
+  async function saveUse() {
+    if (!picked) return;
+    const amount = parseAmount(used);
+    if (amount === undefined || amount === 0) return setUsedError(NUMBER_ERROR);
+    const add = () => run('Couldn’t add it.', async () => {
+      const attempt = using.current;
+      const again = attempt.linkSent;
+      const text = usedText(amount, usedUnit, picked);
+      attempt.linkSent = true;
+      await addMaterialToProject(attempt.linkId, projectId, picked.id, text);
+      // An earlier try may have got through with a different amount.
+      if (again) await setMaterialUse(attempt.linkId, text);
+      using.current = newAttempt();
+      leave();
+    });
+    const have = picked.quantity_in_stash ?? 0;
+    const needed = amount && isCounted(picked) ? toStashUnit(amount, usedUnit, picked) : null;
+    if (needed == null || needed <= have) return add();
+    Alert.alert('That’s more than you have', `Your stash has ${formatAmount(have, picked.stash_unit)}. Adding this will take it to 0.`, [
+      { text: 'Change amount', style: 'cancel' },
+      { text: 'Add anyway', onPress: add },
+    ]);
   }
 
   async function toggleFavorite() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const newValue = !isFavorited;
-    setIsFavorited(newValue);
-    if (isEditing && materialId) {
-      await supabase
-        .from('materials')
-        .update({ is_favorited: newValue })
-        .eq('id', materialId);
+    if (materialId) {
+      const { error } = await supabase.from('materials').update({ is_favorited: !favorite }).eq('id', materialId);
+      if (error) return Alert.alert('Couldn’t update favorites', OFFLINE);
     }
+    setFavorite(!favorite);
   }
 
+  function confirmUnstash() {
+    Alert.alert('Remove from stash?', `We’ll stop counting ${name}. You can still find it under All, and projects keep what they used.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove', style: 'destructive',
+        onPress: () => run('Couldn’t remove it from your stash.', async () => {
+          const { error } = await supabase.from('materials').update({ quantity_in_stash: null, stash_unit: null, stash_status: 'in_stash' }).eq('id', materialId!);
+          if (error) throw error;
+          if (!dirty) return leave();
+          // Other changes are still waiting to be saved, so stay.
+          const gone = { inStash: false, amount: '', unit: null, status: 'in_stash' as const };
+          setForm((f) => ({ ...f, ...gone }));
+          setBaseline((b) => ({ ...b, ...gone }));
+        }),
+      },
+    ]);
+  }
+
+  async function confirmDelete() {
+    const { data, error } = await supabase.from('project_materials').select('project_id').eq('material_id', materialId!);
+    if (error) return Alert.alert('Couldn’t delete it', OFFLINE);
+    const count = new Set(data.map((row) => row.project_id)).size;
+    const places = [baseline.inStash && 'your stash', count > 0 && (count === 1 ? 'the project that uses it' : `the ${count} projects that use it`)].filter(Boolean).join(' and ');
+    const justHere = projectId && count > 0 ? ' To take it off this project only, go back and remove it there.' : '';
+    Alert.alert(`Delete ${name}?`, `${places ? `It will be gone from ${places}. ` : ''}This can’t be undone.${justHere}`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete', style: 'destructive',
+        onPress: () => run('Couldn’t delete it.', async () => {
+          // Its project links go with it (on delete cascade).
+          const { error: failed } = await supabase.from('materials').delete().eq('id', materialId!);
+          if (failed) throw failed;
+          leave();
+        }),
+      },
+    ]);
+  }
+
+  const { main, more } = formFields(form);
+  const ready = load === 'ready';
+  const title = editing ? 'Edit material' : toStash ? 'Add to stash' : 'Add what you used';
+  // The longest title needs room between the two sides of the bar; otherwise it goes at the top of the page.
+  const titleBelow = !editing && !toStash && width < 350 * fontScale;
+
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled"
-    >
-      <View style={styles.headerBar}>
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headerButton}>
-          <Text style={styles.headerCancelText}>Cancel</Text>
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>{isEditing ? 'Edit Material' : 'Add Material'}</Text>
-        <TouchableOpacity onPress={toggleFavorite} hitSlop={12} style={styles.headerButton}>
-          <Ionicons
-            name={isFavorited ? 'heart' : 'heart-outline'}
-            size={24}
-            color={isFavorited ? Colors.primary : Colors.textSecondary}
+    <KeyboardAvoidingView style={styles.container} behavior="padding">
+      <NavBar
+        title={titleBelow ? undefined : title}
+        left={<NavAction label={bulkSaved && !dirty ? 'Done' : 'Cancel'} onPress={() => navigation.goBack()} />}
+        right={ready && !picked && (
+          <IconButton
+            icon={favorite ? 'heart' : 'heart-outline'} color={favorite ? Colors.warning : Colors.textSecondary}
+            label={favorite ? 'Remove from favorites' : 'Add to favorites'} onPress={toggleFavorite}
           />
-        </TouchableOpacity>
-      </View>
-
-      {/* Bulk save success banner */}
-      {bulkSaveCount > 0 && bulkMode && (
-        <View style={styles.bulkBanner}>
-          <Ionicons name="checkmark-circle" size={18} color={Colors.success} />
-          <Text style={styles.bulkBannerText}>
-            {bulkSaveCount} {bulkSaveCount === 1 ? 'material' : 'materials'} added — enter next color
-          </Text>
-        </View>
-      )}
-
-      {loadingExisting ? (
-        <ActivityIndicator size="large" color={Colors.primary} style={{ marginVertical: 24 }} />
-      ) : null}
-
-      {/* Add from Stash */}
-      {!isEditing && projectId !== '' && (
-        <TouchableOpacity
-          style={styles.stashPickerButton}
-          onPress={openStashPicker}
-        >
-          <Ionicons name="cube-outline" size={18} color={Colors.primary} />
-          <Text style={styles.stashPickerButtonText}>Add from Stash</Text>
-        </TouchableOpacity>
-      )}
-
-      {/* Pick from Favorites */}
-      {!isEditing && projectId !== '' && (
-        <TouchableOpacity
-          style={styles.favoritesButton}
-          onPress={openFavoritesPicker}
-        >
-          <Ionicons name="heart" size={18} color={Colors.primary} />
-          <Text style={styles.favoritesButtonText}>Pick from Favorites</Text>
-        </TouchableOpacity>
-      )}
-
-      {/* Scan Label Button */}
-      <TouchableOpacity
-        style={[styles.scanButton, scanning && styles.saveButtonDisabled]}
-        onPress={handleScan}
-        disabled={scanning}
-      >
-        {scanning ? (
-          <ActivityIndicator color={Colors.white} />
-        ) : (
-          <Text style={styles.scanButtonText}>
-            {isPremium ? 'Scan Label' : 'Scan Label (Premium)'}
-          </Text>
         )}
-      </TouchableOpacity>
-
-      {/* Material Type Selector */}
-      <Text style={styles.label}>What type of material?</Text>
-      <View style={styles.typeGrid}>
-        {MATERIAL_TYPES.map((mt) => (
-          <TouchableOpacity
-            key={mt.value}
-            style={[
-              styles.typeButton,
-              materialType === mt.value && styles.typeButtonSelected,
-            ]}
-            onPress={() => setMaterialType(mt.value)}
-          >
-            <Text
-              style={[
-                styles.typeButtonText,
-                materialType === mt.value && styles.typeButtonTextSelected,
-              ]}
-            >
-              {mt.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      {/* Stash quantity fields — auto-shown when adding from Materials tab */}
-      {isStashMode && materialType && (
-        <View style={styles.stashSection}>
-          <Text style={styles.label}>Stash Quantity</Text>
-          {isNeedleType(materialType) ? (
-            <Text style={styles.stashHint}>This item will be added to your stash</Text>
-          ) : (
-            <View style={styles.stashQuantityRow}>
-              <TextInput
-                style={[styles.input, styles.stashQuantityInput]}
-                value={stashQuantity}
-                onChangeText={(val) => {
-                  setStashQuantity(val);
-                  if (!stashUnit) setStashUnit(getDefaultStashUnit(materialType));
-                }}
-                placeholder="Quantity"
-                placeholderTextColor={Colors.textSecondary}
-                keyboardType="decimal-pad"
+      />
+      {load === 'loading' && <ActivityIndicator size="large" color={Colors.primary} style={styles.loading} />}
+      {load === 'failed' && (
+        <EmptyState title="Couldn’t load this material" text="It may have been deleted, or you might be offline." action="Try again" onAction={fetchMaterial} />
+      )}
+      {ready && (
+        <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + Space.xxl }]} keyboardShouldPersistTaps="handled">
+          {titleBelow && <Text style={styles.title} accessibilityRole="header">{title}</Text>}
+          {picked ? (
+            <>
+              <UseMaterial
+                material={picked} amount={used} unit={usedUnit} error={usedError} onUnit={setUsedUnit}
+                onAmount={(v) => { setUsed(v); setUsedError(null); }} onChange={() => pick(null)}
               />
-              {materialType === 'thread/floss' ? (
-                <TouchableOpacity
-                  style={styles.stashUnitButton}
-                  onPress={() => setStashUnitPickerVisible(true)}
-                >
-                  <Text style={styles.stashUnitText}>{stashUnit ?? 'skeins'}</Text>
-                  <Ionicons name="chevron-down" size={14} color={Colors.textSecondary} />
+              {message && <Text style={styles.message}>{message}</Text>}
+              <Button label="Add to project" onPress={saveUse} loading={saving} />
+            </>
+          ) : (
+            <>
+              <TouchableOpacity style={styles.scan} onPress={scan} disabled={scanning || saving} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Scan a label">
+                {scanning ? <ActivityIndicator color={Colors.onLavender} style={styles.scanIcon} /> : <Ionicons name="camera" size={26} color={Colors.onLavender} style={styles.scanIcon} />}
+                <View style={styles.scanWords}>
+                  <Text style={styles.scanTitle}>{scanning ? 'Reading the label' : 'Scan a label'}</Text>
+                  <Text style={styles.scanText}>{scanned ? 'Filled in below. Check it over.' : 'Take a photo and we’ll fill this in.'}</Text>
+                </View>
+                {!isPremium && <Tag label="Pro" tone="brand" style={styles.pro} />}
+              </TouchableOpacity>
+
+              {!editing && !toStash && (
+                <TouchableOpacity style={styles.saved} onPress={openPicker} accessibilityRole="button" accessibilityLabel="Choose one I’ve saved">
+                  <Ionicons name="basket-outline" size={22} color={Colors.primary} />
+                  <Text style={styles.savedText}>Choose one I’ve saved</Text>
+                  <Ionicons name="chevron-forward" size={18} color={Colors.textTertiary} />
                 </TouchableOpacity>
+              )}
+
+              {editing ? (
+                <PickerField label="Type" value={type?.label} placeholder="Choose" onPress={() => setChoosingType(true)} />
               ) : (
-                <View style={styles.stashUnitDisplay}>
-                  <Text style={styles.stashUnitText}>{stashUnit ?? getDefaultStashUnit(materialType) ?? 'pieces'}</Text>
+                <>
+                  <Text style={styles.question}>What is it?</Text>
+                  <View style={styles.types}>
+                    {MATERIAL_TYPES.map((t) => {
+                      const active = t === type;
+                      return (
+                        <TouchableOpacity
+                          key={t.value} style={[styles.type, active && styles.typeActive]} onPress={() => chooseType(t.value)} activeOpacity={0.7}
+                          accessibilityRole="button" accessibilityLabel={t.label} accessibilityState={{ selected: active }}
+                        >
+                          <MaterialSwatch material={{ material_type: t.value }} color={Colors.primaryLight} />
+                          <Text style={[styles.typeText, active && styles.typeTextActive]}>{t.label}</Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </>
+              )}
+
+              {type && (
+                <>
+                  <MaterialFields keys={main} form={form} errors={errors} onChange={setField} />
+                  {!editing && !toStash && (
+                    <UsedAmount
+                      type={type.value} stashUnit={form.unit} amount={used} unit={usedUnit} error={usedError}
+                      onAmount={(v) => { setUsed(v); setUsedError(null); setMessage(null); }} onUnit={setUsedUnit}
+                    />
+                  )}
+                  <StashFields form={form} error={errors.amount} onChange={setStash} optional={!toStash && !saved?.inStash} editing={editing} left={!editing && !toStash} />
+
+                  {more.length > 0 && (
+                    <TouchableOpacity
+                      style={styles.more} onPress={() => setShowMore(!showMore)} accessibilityRole="button" accessibilityLabel="More details" accessibilityState={{ expanded: showMore }}
+                    >
+                      <Text style={styles.moreText}>More details</Text>
+                      <Ionicons name={showMore ? 'chevron-up' : 'chevron-down'} size={18} color={Colors.primary} />
+                    </TouchableOpacity>
+                  )}
+                  {showMore && <MaterialFields keys={more} form={form} errors={errors} onChange={setField} />}
+
+                  {!editing && !isNeedleType(form.material_type) && <SwitchRow label="Add several colors" hint="Stay here after saving, ready for the next color" value={bulk} onChange={setBulk} />}
+                  {bulkSaved && several && (
+                    <View style={styles.bulkSaved} accessibilityLiveRegion="polite">
+                      <Ionicons name="checkmark-circle" size={20} color={Colors.success} />
+                      <Text style={styles.bulkSavedText}>
+                        {bulkSaved.name} saved. {bulkSaved.count} {bulkSaved.count === 1 ? 'color' : 'colors'} so far.
+                      </Text>
+                    </View>
+                  )}
+                  {message && <Text style={styles.message}>{message}</Text>}
+                  <Button
+                    label={editing ? 'Save changes' : several ? 'Save and add another' : toStash ? 'Add to stash' : 'Add to project'}
+                    onPress={save} loading={saving} disabled={scanning}
+                  />
+                </>
+              )}
+              {editing && (
+                <View style={styles.last}>
+                  {saved?.inStash && <Button label="Remove from stash" kind="link" onPress={confirmUnstash} disabled={saving} />}
+                  <Button label="Delete material" kind="danger" onPress={confirmDelete} disabled={saving} />
                 </View>
               )}
-            </View>
+            </>
           )}
-        </View>
+        </ScrollView>
       )}
 
-      {/* Thread/floss unit picker */}
-      <Modal visible={stashUnitPickerVisible} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Unit</Text>
-              <TouchableOpacity onPress={() => setStashUnitPickerVisible(false)}>
-                <Text style={styles.modalDone}>Done</Text>
-              </TouchableOpacity>
-            </View>
-            {['skeins', 'cards'].map((unit) => (
-              <TouchableOpacity
-                key={unit}
-                style={[styles.pickerRow, stashUnit === unit && styles.pickerRowSelected]}
-                onPress={() => { setStashUnit(unit); setStashUnitPickerVisible(false); }}
-              >
-                <Text style={[styles.pickerRowText, stashUnit === unit && styles.pickerRowTextSelected]}>
-                  {unit.charAt(0).toUpperCase() + unit.slice(1)}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-      </Modal>
-
-      {/* Dynamic Fields */}
-      {renderFields()}
-
-      {/* Quantity Used (stash flow) */}
-      {selectedFromStash && !isNeedleType(materialType) && (
-        <View>
-          <Text style={styles.label}>Quantity Used</Text>
-          <View style={styles.stashQuantityRow}>
-            <TextInput
-              style={[styles.input, styles.stashQuantityInput]}
-              value={quantityUsed}
-              onChangeText={setQuantityUsed}
-              placeholder="How many did you use?"
-              placeholderTextColor={Colors.textSecondary}
-              keyboardType="decimal-pad"
-            />
-            {materialType === 'yarn' ? (
-              <TouchableOpacity
-                style={styles.stashUnitButton}
-                onPress={() => setUsageUnitPickerVisible(true)}
-              >
-                <Text style={styles.stashUnitText}>{usageUnit}</Text>
-                <Ionicons name="chevron-down" size={14} color={Colors.textSecondary} />
-              </TouchableOpacity>
-            ) : selectedStashUnit ? (
-              <View style={styles.stashUnitDisplay}>
-                <Text style={styles.stashUnitText}>{selectedStashUnit}</Text>
-              </View>
-            ) : null}
-          </View>
-        </View>
-      )}
-
-      {/* Yarn usage unit picker */}
-      <Modal visible={usageUnitPickerVisible} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Measure by</Text>
-              <TouchableOpacity onPress={() => setUsageUnitPickerVisible(false)}>
-                <Text style={styles.modalDone}>Done</Text>
-              </TouchableOpacity>
-            </View>
-            {(['skeins', 'grams', 'yards'] as const).map((unit) => (
-              <TouchableOpacity
-                key={unit}
-                style={[styles.pickerRow, usageUnit === unit && styles.pickerRowSelected]}
-                onPress={() => { setUsageUnit(unit); setUsageUnitPickerVisible(false); }}
-              >
-                <Text style={[styles.pickerRowText, usageUnit === unit && styles.pickerRowTextSelected]}>
-                  {unit.charAt(0).toUpperCase() + unit.slice(1)}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-      </Modal>
-
-      {/* Error */}
-      {error && <Text style={styles.error}>{error}</Text>}
-
-      {/* Bulk mode toggle — right before save, only for new materials */}
-      {!isEditing && materialType && (
-        <View style={styles.bulkToggleRow}>
-          <View>
-            <Text style={styles.bulkToggleLabel}>Bulk Add</Text>
-            <Text style={styles.bulkToggleHint}>Stay on form after saving to add more colors</Text>
-          </View>
-          <Switch
-            value={bulkMode}
-            onValueChange={setBulkMode}
-            trackColor={{ false: Colors.border, true: Colors.primary }}
-            thumbColor={Colors.white}
-          />
-        </View>
-      )}
-
-      {/* Bulk save toast */}
-      {bulkSaveCount > 0 && bulkMode && (
-        <Animated.View style={[styles.bulkToast, { opacity: bulkToastOpacity }]}>
-          <Ionicons name="checkmark-circle" size={18} color={Colors.success} />
-          <Text style={styles.bulkToastText}>
-            Saved "{bulkToastLastName.current}" ({bulkSaveCount} added)
-          </Text>
-        </Animated.View>
-      )}
-
-      {/* Save */}
-      {materialType && (
-        <TouchableOpacity
-          style={[styles.saveButton, saving && styles.saveButtonDisabled]}
-          disabled={saving}
-          onPress={handleSave}
-        >
-          {saving ? (
-            <ActivityIndicator color={Colors.white} />
-          ) : (
-            <Text style={styles.saveText}>{isEditing ? 'Update Material' : 'Save Material'}</Text>
-          )}
-        </TouchableOpacity>
-      )}
-
-      {/* Delete Material — only when editing */}
-      {isEditing && (
-        <TouchableOpacity
-          style={styles.deleteButton}
-          onPress={() => {
-            Alert.alert(
-              'Delete Material',
-              'This will remove this material permanently. Continue?',
-              [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Delete',
-                  style: 'destructive',
-                  onPress: async () => {
-                    // Remove any project_materials links first
-                    await supabase.from('project_materials').delete().eq('material_id', materialId!);
-                    await supabase.from('materials').delete().eq('id', materialId!);
-                    navigation.goBack();
-                  },
-                },
-              ]
-            );
-          }}
-        >
-          <Text style={styles.deleteButtonText}>Delete Material</Text>
-        </TouchableOpacity>
-      )}
-
-      {/* Generic Picker Modal */}
-      <Modal visible={!!picker} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>{picker?.title}</Text>
-              <TouchableOpacity onPress={() => setPicker(null)}>
-                <Text style={styles.modalDone}>Done</Text>
-              </TouchableOpacity>
-            </View>
-            <FlatList
-              data={picker?.data ?? []}
-              keyExtractor={(item) => item.value}
-              renderItem={({ item }) => (
-                <TouchableOpacity
-                  style={[
-                    styles.pickerRow,
-                    picker?.selected === item.value && styles.pickerRowSelected,
-                  ]}
-                  onPress={() => {
-                    picker?.onSelect(item.value);
-                    setPicker(null);
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.pickerRowText,
-                      picker?.selected === item.value && styles.pickerRowTextSelected,
-                    ]}
-                  >
-                    {item.label}
-                  </Text>
-                </TouchableOpacity>
-              )}
-            />
-          </View>
-        </View>
-      </Modal>
-
-      {/* Stash Picker Modal */}
-      <Modal visible={stashPickerVisible} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.stashModalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Add from Stash</Text>
-              <TouchableOpacity onPress={() => setStashPickerVisible(false)}>
-                <Text style={styles.modalDone}>Cancel</Text>
-              </TouchableOpacity>
-            </View>
-            <View style={styles.searchRow}>
-              <TextInput
-                style={styles.searchInput}
-                value={stashSearch}
-                onChangeText={setStashSearch}
-                placeholder="Search materials..."
-                placeholderTextColor={Colors.textTertiary}
-              />
-            </View>
-            {loadingStash ? (
-              <ActivityIndicator color={Colors.primary} style={{ marginVertical: 24 }} />
-            ) : (
-              <StashPickerList
-                items={stashItems}
-                search={stashSearch}
-                onSelect={handlePickFromStash}
-              />
-            )}
-          </View>
-        </View>
-      </Modal>
-
-      {/* Favorites Picker Modal */}
-      <Modal visible={favoritesVisible} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Pick from Favorites</Text>
-              <TouchableOpacity onPress={() => setFavoritesVisible(false)}>
-                <Text style={styles.modalDone}>Done</Text>
-              </TouchableOpacity>
-            </View>
-            {loadingFavorites ? (
-              <ActivityIndicator color={Colors.primary} style={{ marginVertical: 24 }} />
-            ) : favorites.length === 0 ? (
-              <View style={styles.favoritesEmpty}>
-                <Text style={styles.favoritesEmptyText}>No favorites yet</Text>
-                <Text style={styles.favoritesEmptyHint}>Heart a material to save it for reuse</Text>
-              </View>
-            ) : (
-              <FlatList
-                data={favorites}
-                keyExtractor={(item) => item.id}
-                renderItem={({ item }) => {
-                  const badgeColors = getMaterialBadgeColors(item.material_type);
-                  return (
-                    <TouchableOpacity
-                      style={styles.favoriteRow}
-                      onPress={() => handlePickFavorite(item.id)}
-                    >
-                      {item.material_type && (
-                        <View style={[styles.favoriteBadge, { backgroundColor: badgeColors.bg }]}>
-                          <Text style={[styles.favoriteBadgeText, { color: badgeColors.text }]}>
-                            {item.material_type}
-                          </Text>
-                        </View>
-                      )}
-                      <View style={styles.favoriteInfo}>
-                        <Text style={styles.favoriteName}>{getMaterialDisplayName(item)}</Text>
-                        {item.color_name && (
-                          <Text style={styles.favoriteDetail}>{item.color_name}</Text>
-                        )}
-                      </View>
-                    </TouchableOpacity>
-                  );
-                }}
-              />
-            )}
-          </View>
-        </View>
-      </Modal>
-    </ScrollView>
+      <Sheet visible={choosingType} title="Type" onClose={() => setChoosingType(false)}>
+        {MATERIAL_TYPES.map((t) => <OptionRow key={t.value} label={t.label} selected={t === type} onPress={() => chooseType(t.value)} />)}
+      </Sheet>
+      <MaterialPicker visible={picking} userId={user?.id} onClose={() => setPicking(false)} onPick={pick} />
     </KeyboardAvoidingView>
   );
 }
 
-function formatMaterialType(type: string): string {
-  if (type === 'thread/floss') return 'Thread / Floss';
-  if (type === 'needle') return 'Needle / Hook';
-  return type.charAt(0).toUpperCase() + type.slice(1);
-}
-
-function StashPickerList({ items, search, onSelect }: { items: any[]; search: string; onSelect: (mat: any) => void }) {
-  const filtered = items.filter((m) => {
-    if (!search.trim()) return true;
-    const s = search.toLowerCase();
-    const display = getMaterialDisplayName(m).toLowerCase();
-    const brand = (m.brand ?? '').toLowerCase();
-    const color = (m.color_name ?? '').toLowerCase();
-    return display.includes(s) || brand.includes(s) || color.includes(s);
-  });
-
-  const groups: Record<string, any[]> = {};
-  for (const mat of filtered) {
-    const key = mat.material_type ?? 'other';
-    if (!groups[key]) groups[key] = [];
-    groups[key].push(mat);
-  }
-  const sections = Object.entries(groups)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([type, data]) => ({ title: formatMaterialType(type), data }));
-
-  if (sections.length === 0) {
-    return (
-      <View style={stashPickerStyles.empty}>
-        <Text style={stashPickerStyles.emptyText}>
-          {search.trim() ? 'No matches found' : 'Your stash is empty'}
-        </Text>
-      </View>
-    );
-  }
-
-  return (
-    <SectionList
-      sections={sections}
-      keyExtractor={(item) => item.id}
-      stickySectionHeadersEnabled={false}
-      renderSectionHeader={({ section: { title } }) => (
-        <Text style={stashPickerStyles.sectionHeader}>{title}</Text>
-      )}
-      renderItem={({ item }) => {
-        const badgeColors = getMaterialBadgeColors(item.material_type);
-        const isNeedle = item.material_type === 'needle' || item.material_type === 'hook';
-        const qtyDisplay = isNeedle
-          ? 'In Stash'
-          : `${item.quantity_in_stash ?? 0} ${item.stash_unit ?? 'pieces'}`;
-        return (
-          <TouchableOpacity style={stashPickerStyles.row} onPress={() => onSelect(item)}>
-            {item.material_type && (
-              <View style={[stashPickerStyles.badge, { backgroundColor: badgeColors.bg }]}>
-                <Text style={[stashPickerStyles.badgeText, { color: badgeColors.text }]}>
-                  {item.material_type}
-                </Text>
-              </View>
-            )}
-            <View style={stashPickerStyles.info}>
-              <Text style={stashPickerStyles.name}>{getMaterialDisplayName(item)}</Text>
-              <View style={stashPickerStyles.metaRow}>
-                <Text style={stashPickerStyles.qty}>{qtyDisplay}</Text>
-                {item.color_name && <Text style={stashPickerStyles.color}>{item.color_name}</Text>}
-              </View>
-            </View>
-          </TouchableOpacity>
-        );
-      }}
-    />
-  );
-}
-
-const stashPickerStyles = StyleSheet.create({
-  empty: { alignItems: 'center', paddingVertical: 32 },
-  emptyText: { fontSize: 15, color: Colors.textSecondary },
-  sectionHeader: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: Colors.textSecondary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    paddingHorizontal: 20,
-    paddingTop: 14,
-    paddingBottom: 6,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.border,
-  },
-  badge: { borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3, marginRight: 12 },
-  badgeText: { fontSize: 12, fontWeight: '600', textTransform: 'capitalize' },
-  info: { flex: 1 },
-  name: { fontSize: 15, fontWeight: '500', color: Colors.text },
-  metaRow: { flexDirection: 'row', alignItems: 'center', marginTop: 3, gap: 8 },
-  qty: { fontSize: 13, fontWeight: '500', color: Colors.textSecondary },
-  color: { fontSize: 13, color: Colors.textTertiary },
-});
-
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.background,
-  },
-  content: {
-    paddingHorizontal: 20,
-    paddingBottom: 40,
-  },
-  headerBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: 56,
-    paddingBottom: 12,
-  },
-  headerButton: {
-    padding: 4,
-    minWidth: 60,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '500',
-    color: Colors.text,
-  },
-  headerCancelText: {
-    fontSize: 16,
-    color: Colors.error,
-    fontWeight: '500',
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: '700',
-    color: Colors.text,
-  },
-  scanButton: {
-    backgroundColor: Colors.primary,
-    borderRadius: 24,
-    height: 52,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 24,
-  },
-  scanButtonText: {
-    color: Colors.white,
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: Colors.textSecondary,
-    marginBottom: 6,
-    marginTop: 16,
-    textTransform: 'uppercase',
-    letterSpacing: 1.2,
-  },
-  typeGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    marginTop: 4,
-  },
-  typeButton: {
-    backgroundColor: Colors.surface,
-    borderWidth: 1.5,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-  },
-  typeButtonSelected: {
-    backgroundColor: Colors.primaryUltraLight,
-    borderColor: Colors.primary,
-    borderWidth: 2,
-  },
-  typeButtonText: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: Colors.textSecondary,
-  },
-  typeButtonTextSelected: {
-    color: Colors.primary,
-  },
-  input: {
-    backgroundColor: Colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    height: 48,
-    fontSize: 16,
-    color: Colors.text,
-  },
-  pickerButton: {
-    backgroundColor: Colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    height: 48,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  pickerButtonText: {
-    fontSize: 16,
-    color: Colors.text,
-  },
-  placeholderText: {
-    color: Colors.textSecondary,
-  },
-  chevron: {
-    fontSize: 20,
-    color: Colors.textSecondary,
-  },
-  error: {
-    color: Colors.error,
-    fontSize: 14,
-    marginTop: 16,
-    textAlign: 'center',
-  },
-  saveButton: {
-    backgroundColor: Colors.success,
-    borderRadius: 24,
-    height: 52,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 32,
-  },
-  saveButtonDisabled: {
-    opacity: 0.6,
-  },
-  // Bulk mode
-  bulkToggleRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    marginTop: 24,
-    marginBottom: 4,
-  },
-  bulkToggleLabel: {
-    fontSize: 15,
-    fontWeight: '500',
-    color: Colors.text,
-  },
-  bulkToggleHint: {
-    fontSize: 12,
-    color: Colors.textTertiary,
-    marginTop: 2,
-  },
-  bulkBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#E8F5E9',
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    marginBottom: 16,
-    gap: 8,
-  },
-  bulkBannerText: {
-    fontSize: 14,
-    color: Colors.success,
-    fontWeight: '500',
-    flex: 1,
-  },
-  bulkToast: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#E8F5E9',
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    marginTop: 16,
-    marginBottom: 4,
-    gap: 8,
-  },
-  bulkToastText: {
-    fontSize: 14,
-    color: Colors.success,
-    fontWeight: '500',
-    flex: 1,
-  },
-  saveText: {
-    color: Colors.white,
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  deleteButton: {
-    alignItems: 'center',
-    paddingVertical: 16,
-    marginTop: 12,
-  },
-  deleteButtonText: {
-    color: Colors.error,
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    backgroundColor: Colors.surface,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    maxHeight: '60%',
-    paddingBottom: 34,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '500',
-    color: Colors.text,
-  },
-  modalDone: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: Colors.text,
-  },
-  pickerRow: {
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.border,
-  },
-  pickerRowSelected: {
-    backgroundColor: Colors.primaryUltraLight,
-  },
-  pickerRowText: {
-    fontSize: 16,
-    color: Colors.text,
-  },
-  pickerRowTextSelected: {
-    color: Colors.primary,
-    fontWeight: '500',
-  },
-  // Stash
-  stashSection: {
-    marginTop: 16,
-    marginBottom: 4,
-  },
-  stashHint: {
-    fontSize: 13,
-    color: Colors.textSecondary,
-    marginTop: 8,
-    marginLeft: 4,
-  },
-  stashQuantityRow: {
-    flexDirection: 'row',
-    marginTop: 10,
-    gap: 10,
-  },
-  stashQuantityInput: {
-    flex: 1,
-  },
-  stashUnitButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    height: 48,
-    gap: 6,
-  },
-  stashUnitDisplay: {
-    justifyContent: 'center',
-    backgroundColor: Colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    height: 48,
-  },
-  stashUnitText: {
-    fontSize: 15,
-    color: Colors.text,
-  },
-  // Stash picker button
-  stashPickerButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.primary,
-    borderRadius: 12,
-    height: 48,
-    marginBottom: 12,
-    gap: 8,
-  },
-  stashPickerButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: Colors.primary,
-  },
-  stashModalContent: {
-    backgroundColor: Colors.surface,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    maxHeight: '80%',
-    paddingBottom: 34,
-  },
-  searchRow: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-  },
-  searchInput: {
-    backgroundColor: Colors.surfaceElevated,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    height: 40,
-    fontSize: 15,
-    color: Colors.text,
-  },
-  // Favorites picker
-  favoritesButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 24,
-    height: 52,
-    marginBottom: 12,
-    gap: 8,
-  },
-  favoritesButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: Colors.text,
-  },
-  favoritesEmpty: {
-    alignItems: 'center',
-    paddingVertical: 32,
-  },
-  favoritesEmptyText: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: Colors.textSecondary,
-    marginBottom: 4,
-  },
-  favoritesEmptyHint: {
-    fontSize: 13,
-    color: Colors.textTertiary,
-  },
-  favoriteRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.border,
-  },
-  favoriteBadge: {
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    marginRight: 12,
-  },
-  favoriteBadgeText: {
-    fontSize: 12,
-    fontWeight: '600',
-    textTransform: 'capitalize',
-  },
-  favoriteInfo: {
-    flex: 1,
-  },
-  favoriteName: {
-    fontSize: 15,
-    fontWeight: '500',
-    color: Colors.text,
-  },
-  favoriteDetail: {
-    fontSize: 13,
-    color: Colors.textSecondary,
-    marginTop: 2,
-  },
+  container: { flex: 1, backgroundColor: Colors.background },
+  loading: { flex: 1 },
+  content: { paddingHorizontal: GUTTER, paddingTop: Space.xs },
+  scan: { flexDirection: 'row', alignItems: 'center', gap: Space.md, padding: Space.lg, borderRadius: Radius.lg, backgroundColor: Colors.primaryLight, marginBottom: Space.lg },
+  scanIcon: { width: 28 },
+  scanWords: { flex: 1 },
+  scanTitle: { ...Typography.button, color: Colors.onLavender },
+  scanText: { ...Typography.cardSubtitle, color: Colors.onLavender },
+  pro: { alignSelf: 'center' },
+  title: { ...Typography.pageTitle, marginBottom: Space.lg },
+  saved: {
+    minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: Space.md, marginTop: -Space.sm, marginBottom: Space.sm, paddingHorizontal: Space.xs,
+    borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  savedText: { ...Typography.body, fontFamily: Fonts.bodyMedium, flex: 1 },
+  question: { ...Typography.sectionTitle, marginTop: Space.sm, marginBottom: Space.md },
+  types: { flexDirection: 'row', flexWrap: 'wrap', gap: Space.sm, marginBottom: Space.xl },
+  type: {
+    minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 9, paddingRight: 12, borderRadius: Radius.pill, borderWidth: 1.5,
+    borderColor: Colors.border, backgroundColor: Colors.surface,
+  },
+  typeActive: { borderColor: Colors.primary, backgroundColor: Colors.primaryUltraLight },
+  typeText: { fontFamily: Fonts.titleMedium, fontSize: 16, color: Colors.text },
+  typeTextActive: { color: Colors.primary },
+  more: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: Space.sm },
+  moreText: { fontFamily: Fonts.bodyBold, fontSize: 16, color: Colors.primary },
+  bulkSaved: { flexDirection: 'row', alignItems: 'center', gap: Space.sm, marginBottom: Space.md },
+  bulkSavedText: { ...Typography.body, color: Colors.success, flex: 1 },
+  message: { ...Typography.body, color: Colors.error, marginBottom: Space.md },
+  last: { marginTop: Space.md, gap: Space.xs },
 });

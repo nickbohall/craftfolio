@@ -16,10 +16,22 @@ export function isValidEmail(email: string): boolean {
   return emailRegex.test(email.trim());
 }
 
+export const MAX_NAME_LENGTH = 40;
+
+/** A name as we store it: one line, no invisible control or text-direction characters, at most 40 long. Blank gives ''. */
+export function cleanName(name: string): string {
+  const visible = name.replace(/[\u0000-\u001F\u007F-\u009F]/g, ' ').replace(/[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '');
+  const tidy = Array.from(visible.replace(/\s+/g, ' ').trim()).slice(0, MAX_NAME_LENGTH).join('').trim();
+  // Joiners matter inside emoji and some scripts, but alone they are an empty name.
+  return tidy.replace(/[\u200C\u200D\u3164\s]/g, '') ? tidy : '';
+}
+
+export function validateNewPassword(password: string): string | null {
+  return password.length < 8 ? 'Password must be at least 8 characters.' : null;
+}
+
 export function validateSignIn(email: string, password: string): SignInErrors | null {
-  if (!email && !password) return { form: 'Please fill in all fields.' };
-  if (!email) return { form: 'Please fill in all fields.' };
-  if (!password) return { form: 'Please fill in all fields.' };
+  if (!email.trim() || !password) return { form: 'Please fill in all fields.' };
   return null;
 }
 
@@ -28,7 +40,7 @@ export function validateSignUp(
   password: string,
   displayName: string,
 ): SignUpErrors | null {
-  if (!email || !password || !displayName) {
+  if (!email.trim() || !password || !cleanName(displayName)) {
     return { form: 'Please fill in all fields.' };
   }
 
@@ -36,11 +48,8 @@ export function validateSignUp(
     return { email: 'Please enter a valid email address.' };
   }
 
-  if (password.length < 8) {
-    return { password: 'Password must be at least 8 characters.' };
-  }
-
-  return null;
+  const passwordError = validateNewPassword(password);
+  return passwordError ? { password: passwordError } : null;
 }
 
 export function validatePasswordReset(email: string): string | null {

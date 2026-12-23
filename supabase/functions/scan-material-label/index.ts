@@ -20,6 +20,41 @@ const EMPTY_RESULT = {
   needle_size_us: null,
 };
 
+const MATERIAL_TYPES = ["yarn", "thread/floss", "needle", "fabric", "other"];
+const YARN_WEIGHTS = [
+  "Lace (0)", "Fingering (1)", "Sport (2)", "DK (3)", "Worsted (4)", "Aran (5)", "Bulky (6)", "Super Bulky (7)", "Jumbo (8)",
+];
+
+/** Text, whatever the model sent: a number becomes text, a list is joined, anything else is dropped. */
+function toText(v: unknown): string | null {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean).join(", ").slice(0, 200) || null;
+  if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  return typeof v === "string" ? v.trim().slice(0, 200) || null : null;
+}
+
+/**
+ * The model's answer with every field as text or null (needle_size_mm: number or null).
+ * App v1.0.0 can't save anything else. Mirrors normalizeScan in src/lib/materialUtils.ts.
+ */
+function normalize(r: Record<string, unknown>) {
+  const rawType = toText(r.material_type)?.toLowerCase();
+  const type = rawType === "hook" ? "needle" : rawType === "resin" ? "other" : MATERIAL_TYPES.find((t) => t === rawType) ?? null;
+  const weight = toText(r.yarn_weight)?.toLowerCase();
+  const size = toText(r.needle_size_mm)?.match(/^(\d{1,3}(?:[.,]\d+)?)\s*(?:mm)?$/i);
+  // The size suggested on a yarn label isn't a fact about the yarn.
+  const sized = type === null || type === "needle";
+  return {
+    brand: toText(r.brand),
+    color_name: toText(r.color_name),
+    color_code: toText(r.color_code),
+    material_type: type,
+    fiber_content: toText(r.fiber_content),
+    yarn_weight: YARN_WEIGHTS.find((w) => w.toLowerCase() === weight || w.toLowerCase().replace(/ \(\d\)$/, "") === weight) ?? null,
+    needle_size_mm: sized && size ? Number(size[1].replace(",", ".")) : null,
+    needle_size_us: sized ? toText(r.needle_size_us) : null,
+  };
+}
+
 const ALLOWED_ORIGINS = ["https://getcraftfolio.com", "https://www.getcraftfolio.com"];
 
 function getCorsHeaders(req: Request) {
@@ -152,16 +187,7 @@ Return ONLY a JSON object with these fields. Use null for any field you cannot c
 
     const parsed = JSON.parse(jsonMatch[0]);
 
-    const result = {
-      brand: parsed.brand ?? null,
-      color_name: parsed.color_name ?? null,
-      color_code: parsed.color_code ?? null,
-      material_type: parsed.material_type ?? null,
-      fiber_content: parsed.fiber_content ?? null,
-      yarn_weight: parsed.yarn_weight ?? null,
-      needle_size_mm: parsed.needle_size_mm ?? null,
-      needle_size_us: parsed.needle_size_us ?? null,
-    };
+    const result = normalize(parsed);
 
     return new Response(JSON.stringify(result), {
       status: 200,

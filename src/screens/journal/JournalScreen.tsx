@@ -1,82 +1,53 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View,
-  Text,
-  Image,
-  TextInput,
-  TouchableOpacity,
-  FlatList,
-  StyleSheet,
-  RefreshControl,
-  Dimensions,
-  Modal,
+  View, Text, TextInput, TouchableOpacity, ScrollView, SectionList, StyleSheet, RefreshControl,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-
-const mascotHappy = require('../../../assets/images/mascot-happy.png');
-const mascotIcon = require('../../../assets/images/mascot-icon.png');
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
+import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Colors } from '../../constants/colors';
-import { Typography } from '../../constants/typography';
+import { Fonts, GUTTER, Radius, Space, Typography } from '../../constants/typography';
+import { AddButton, Chip, EmptyState, OptionRow, STATUS, Sheet, TabHeader } from '../../components/ui';
 import { supabase } from '../../lib/supabase';
+import { FREE_PROJECT_LIMIT } from '../../lib/plan';
+import { listPeople, personKey } from '../../lib/people';
 import { useAuth } from '../../hooks/useAuth';
 import { usePremium } from '../../hooks/usePremium';
-import { getCraftTypeColor } from '../../lib/craftColors';
 import { JournalSkeleton } from '../../components/SkeletonCards';
+import { CardRow, YearHeading } from '../../components/journal/ProjectCard';
+import { PROJECT_COLUMNS, groupByYear, matchesProject, projectYear, sortProjects } from '../../components/journal/projects';
+import type { JournalProject } from '../../components/journal/projects';
 
-const FREE_PROJECT_LIMIT = 10;
+const mascotHappy = require('../../../assets/images/mascot-happy.png');
 
 type RootStackParamList = {
   Tabs: undefined;
   AddPhotos: undefined;
   ProjectDetail: { projectId: string };
-  Upgrade: undefined;
-};
-
-type Project = {
-  id: string;
-  title: string;
-  status: string;
-  created_at: string;
-  date_completed: string | null;
-  made_for: string | null;
-  craft_types: { name: string } | null;
-  project_photos: { storage_url: string; is_cover: boolean; sort_order: number }[];
+  Upgrade: { reason?: 'limit' } | undefined;
 };
 
 type StatusFilter = 'all' | 'not_started' | 'in_progress' | 'completed' | 'abandoned';
 
 type ActiveModal = 'status' | 'craft' | 'madeFor' | null;
 
-const SCREEN_WIDTH = Dimensions.get('window').width;
-const CARD_GAP = 12;
-const CARD_WIDTH = (SCREEN_WIDTH - 20 * 2 - CARD_GAP) / 2;
-
 const STATUS_LABELS: Record<StatusFilter, string> = {
-  all: 'All',
-  in_progress: 'In Progress',
-  completed: 'Completed',
-  not_started: 'Not Started',
-  abandoned: 'Abandoned',
+  all: 'Any status',
+  in_progress: STATUS.in_progress.label,
+  completed: STATUS.completed.label,
+  not_started: STATUS.not_started.label,
+  abandoned: STATUS.abandoned.label,
 };
-
-function getStatusBadgeStyle(s: string): { bg: string; text: string } {
-  switch (s) {
-    case 'in_progress': return { bg: '#FEF3E2', text: '#C4795A' };
-    case 'not_started': return { bg: Colors.surfaceElevated, text: Colors.textTertiary };
-    case 'abandoned': return { bg: Colors.surfaceElevated, text: Colors.textSecondary };
-    default: return { bg: 'transparent', text: 'transparent' };
-  }
-}
 
 export default function JournalScreen() {
   const { user } = useAuth();
-  const { isPremium } = usePremium();
+  const { isPremium, loading: checkingPro, whenReady } = usePremium();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [projects, setProjects] = useState<JournalProject[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   // Search + filter + sort state
@@ -84,27 +55,40 @@ export default function JournalScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState<StatusFilter>('all');
   const [filterCraft, setFilterCraft] = useState<string | null>(null);
-  const [filterMadeFor, setFilterMadeFor] = useState<string | null>(null);
+  const [filterPerson, setFilterPerson] = useState<string | null>(null); // a personKey
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
 
-  function handleAddProject() {
-    if (!isPremium && projects.length >= FREE_PROJECT_LIMIT) {
-      navigation.navigate('Upgrade');
-      return;
+  // Coming from a project just added: it has to be in the list, whatever was filtered before.
+  const { params } = useRoute<RouteProp<{ Journal: { added?: string } | undefined }, 'Journal'>>();
+  const added = params?.added;
+  const clearFilters = () => { setFilterStatus('all'); setFilterCraft(null); setFilterPerson(null); setSearchQuery(''); };
+  useEffect(() => { if (added) clearFilters(); }, [added]);
+
+  async function handleAddProject() {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const allowed = projects.length < FREE_PROJECT_LIMIT || (await whenReady());
+    // The Pro check can take a moment; do nothing if they have moved on.
+    if (navigation.isFocused()) {
+      if (allowed) navigation.navigate('AddPhotos');
+      else navigation.navigate('Upgrade', { reason: 'limit' });
     }
-    navigation.navigate('AddPhotos');
   }
 
+  const latest = useRef(0);
   const fetchProjects = useCallback(async () => {
     if (!user) return;
+    const request = ++latest.current;
 
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('projects')
-      .select('id, title, status, created_at, date_completed, made_for, craft_types(name), project_photos(storage_url, is_cover, sort_order)')
+      .select(PROJECT_COLUMNS)
       .eq('user_id', user.id)
       .order('created_at', { ascending: false });
 
-    setProjects((data as Project[]) ?? []);
+    if (request !== latest.current) return;
+    // Keep what is already on screen when a refresh fails.
+    setLoadFailed(!!error);
+    if (data) setProjects(data as unknown as JournalProject[]);
     setLoading(false);
     setRefreshing(false);
   }, [user]);
@@ -123,50 +107,25 @@ export default function JournalScreen() {
     return [...new Set(names)].sort();
   }, [projects]);
 
-  const madeForValues = useMemo(() => {
-    const values = projects
-      .map((p) => p.made_for)
-      .filter((v): v is string => !!v && v.trim().length > 0);
-    return [...new Set(values)].sort();
-  }, [projects]);
+  const people = useMemo(() => listPeople(projects.map((p) => p.made_for)), [projects]);
+  const person = people.find((p) => p.key === filterPerson);
+  const severalYears = useMemo(() => new Set(projects.map(projectYear)).size > 1, [projects]);
 
-  // Apply search, filters, and sorting (always newest first)
-  const filteredProjects = useMemo(() => {
-    let result = [...projects];
+  // A filter whose last project was renamed or deleted no longer applies.
+  if (filterCraft && !craftTypes.includes(filterCraft)) setFilterCraft(null);
+  if (filterPerson && !person) setFilterPerson(null);
 
-    const q = searchQuery.trim().toLowerCase();
-    if (q) {
-      result = result.filter((p) =>
-        p.title.toLowerCase().includes(q) ||
-        (p.craft_types?.name?.toLowerCase().includes(q)) ||
-        (p.made_for?.toLowerCase().includes(q))
-      );
-    }
+  const sections = useMemo(() => {
+    const query = searchQuery.trim();
+    const shown = projects.filter((p) =>
+      (!query || matchesProject(p, query)) &&
+      (filterStatus === 'all' || p.status === filterStatus) &&
+      (!filterCraft || p.craft_types?.name === filterCraft) &&
+      (!filterPerson || personKey(p.made_for) === filterPerson));
+    return groupByYear(sortProjects(shown, sortNewestFirst));
+  }, [projects, searchQuery, sortNewestFirst, filterStatus, filterCraft, filterPerson]);
 
-    if (filterStatus !== 'all') {
-      result = result.filter((p) => p.status === filterStatus);
-    }
-    if (filterCraft) {
-      result = result.filter((p) => p.craft_types?.name === filterCraft);
-    }
-    if (filterMadeFor) {
-      result = result.filter((p) => p.made_for === filterMadeFor);
-    }
-
-    result.sort((a, b) => {
-      const dateA = a.date_completed ?? a.created_at;
-      const dateB = b.date_completed ?? b.created_at;
-      return sortNewestFirst ? dateB.localeCompare(dateA) : dateA.localeCompare(dateB);
-    });
-
-    return result;
-  }, [projects, searchQuery, sortNewestFirst, filterStatus, filterCraft, filterMadeFor]);
-
-  function getCoverUrl(photos: Project['project_photos']): string | null {
-    if (!photos || photos.length === 0) return null;
-    const cover = photos.find((p) => p.is_cover);
-    return cover?.storage_url ?? photos[0]?.storage_url ?? null;
-  }
+  const openProject = useCallback((projectId: string) => navigation.navigate('ProjectDetail', { projectId }), [navigation]);
 
   function handleRefresh() {
     setRefreshing(true);
@@ -176,600 +135,127 @@ export default function JournalScreen() {
   if (loading) {
     return (
       <View style={styles.container}>
-        <View style={styles.headerBand}>
-          <View style={styles.headerRow}>
-            <Text style={styles.headerTitle}>My Journal</Text>
-          </View>
-          <Text style={styles.headerTagline}>Your handmade portfolio.</Text>
-        </View>
+        <TabHeader title="Journal" />
         <JournalSkeleton />
+      </View>
+    );
+  }
+
+  if (loadFailed && projects.length === 0) {
+    return (
+      <View style={styles.container}>
+        <TabHeader title="Journal" />
+        <EmptyState title="Couldn’t load your journal" text="Check your connection. Your projects are safe." action="Try again" onAction={() => { setLoading(true); fetchProjects(); }} />
       </View>
     );
   }
 
   if (projects.length === 0) {
     return (
-      <View style={styles.centered}>
-        <View style={styles.emptyCard}>
-          <Image
-            source={mascotHappy}
-            style={styles.emptyMascot}
-            resizeMode="contain"
-          />
-          <Text style={styles.emptyTitle}>No projects yet</Text>
-          <TouchableOpacity
-            style={styles.emptyButton}
-            onPress={handleAddProject}
-          >
-            <Text style={styles.emptyButtonText}>Start your first project</Text>
-          </TouchableOpacity>
-        </View>
+      <View style={styles.container}>
+        <TabHeader title="Journal" />
+        <EmptyState
+          image={mascotHappy}
+          title="What have you made?"
+          text="Start with something you gave away. Add a photo, who it was for, and what you used."
+          action="Add your first project"
+          onAction={handleAddProject}
+        />
       </View>
     );
   }
 
-  const statusLabel = STATUS_LABELS[filterStatus];
-  const isStatusActive = filterStatus !== 'all';
-  const isCraftActive = !!filterCraft;
-  const isMadeForActive = !!filterMadeFor;
+  const closeSheet = () => setActiveModal(null);
+  const filtering = filterStatus !== 'all' || !!filterCraft || !!filterPerson || !!searchQuery.trim();
+  const freeNote = isPremium || checkingPro || filtering || projects.length < FREE_PROJECT_LIMIT - 1 ? null
+    : projects.length <= FREE_PROJECT_LIMIT ? `${projects.length} of ${FREE_PROJECT_LIMIT} free projects`
+      : `You’ve filled your ${FREE_PROJECT_LIMIT} free projects`;
 
   return (
     <View style={styles.container}>
-      {/* Lavender header band */}
-      <View style={styles.headerBand}>
-        <View style={styles.headerRow}>
-          <Text style={styles.headerTitle}>My Journal</Text>
+      <TabHeader
+        title="Journal"
+        right={
           <TouchableOpacity
-            style={styles.sortButton}
-            onPress={() => setSortNewestFirst((prev) => !prev)}
-            hitSlop={8}
+            style={styles.sort} onPress={() => setSortNewestFirst((prev) => !prev)} hitSlop={8}
+            accessibilityRole="button" accessibilityLabel={`Sorted by ${sortNewestFirst ? 'newest' : 'oldest'} first`}
           >
-            <Ionicons
-              name={sortNewestFirst ? 'arrow-down' : 'arrow-up'}
-              size={16}
-              color="#4A3D6B"
-            />
-            <Text style={styles.sortButtonText}>
-              {sortNewestFirst ? 'Newest' : 'Oldest'}
-            </Text>
+            <Ionicons name="swap-vertical" size={17} color={Colors.onLavender} />
+            <Text style={styles.sortText}>{sortNewestFirst ? 'Newest' : 'Oldest'}</Text>
           </TouchableOpacity>
-        </View>
-        <Text style={styles.headerTagline}>Your handmade portfolio.</Text>
-      </View>
-
-      {/* Search bar */}
-      <View style={styles.searchRow}>
-        <View style={styles.searchBar}>
-          <Ionicons name="search" size={16} color={Colors.textTertiary} />
+        }
+      >
+        <View style={styles.search}>
+          <Ionicons name="search" size={18} color={Colors.onLavender} />
           <TextInput
-            style={styles.searchInput}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Search projects..."
-            placeholderTextColor={Colors.textTertiary}
-            returnKeyType="search"
-            autoCorrect={false}
+            style={styles.searchInput} value={searchQuery} onChangeText={setSearchQuery}
+            placeholder="Search projects or people" accessibilityLabel="Search projects or people"
+            placeholderTextColor="#5C4C80" returnKeyType="search" autoCorrect={false}
           />
           {searchQuery.length > 0 && (
-            <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8}>
-              <Ionicons name="close-circle" size={16} color={Colors.textTertiary} />
+            <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={10} accessibilityRole="button" accessibilityLabel="Clear search">
+              <Ionicons name="close-circle" size={18} color={Colors.onLavender} />
             </TouchableOpacity>
           )}
         </View>
-      </View>
+      </TabHeader>
 
-      {/* 3 filter buttons */}
-      <View style={styles.filterRow}>
-        <TouchableOpacity
-          style={[styles.filterButton, isStatusActive && styles.filterButtonActive]}
-          onPress={() => setActiveModal('status')}
-        >
-          <Text style={[styles.filterButtonText, isStatusActive && styles.filterButtonTextActive]} numberOfLines={1}>
-            {statusLabel}
-          </Text>
-          <Ionicons name="chevron-down" size={14} color={isStatusActive ? Colors.primary : Colors.textSecondary} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.filterButton, isCraftActive && styles.filterButtonActive]}
-          onPress={() => setActiveModal('craft')}
-        >
-          <Text style={[styles.filterButtonText, isCraftActive && styles.filterButtonTextActive]} numberOfLines={1}>
-            {filterCraft ?? 'Craft Type'}
-          </Text>
-          <Ionicons name="chevron-down" size={14} color={isCraftActive ? Colors.primary : Colors.textSecondary} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.filterButton, isMadeForActive && styles.filterButtonActive]}
-          onPress={() => setActiveModal('madeFor')}
-        >
-          <Text style={[styles.filterButtonText, isMadeForActive && styles.filterButtonTextActive]} numberOfLines={1}>
-            {filterMadeFor ?? 'Made For'}
-          </Text>
-          <Ionicons name="chevron-down" size={14} color={isMadeForActive ? Colors.primary : Colors.textSecondary} />
-        </TouchableOpacity>
-      </View>
-
-      <FlatList
-        data={filteredProjects}
-        keyExtractor={(item) => item.id}
-        numColumns={2}
-        columnWrapperStyle={styles.row}
+      <SectionList
+        sections={sections}
+        keyExtractor={(row) => row[0].id}
+        stickySectionHeadersEnabled={false}
+        renderSectionHeader={({ section }) => (severalYears ? <YearHeading year={section.year} /> : null)}
+        renderItem={({ item }) => <CardRow projects={item} onPress={openProject} />}
         contentContainerStyle={styles.grid}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={handleRefresh}
-            tintColor={Colors.primary}
-            colors={[Colors.primary]}
-          />
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filters} contentContainerStyle={styles.filtersContent}>
+            <Chip menu label={person ? `For ${person.name}` : 'Made for'} active={!!person} onPress={() => setActiveModal('madeFor')} />
+            <Chip menu label={filterCraft ?? 'Craft'} active={!!filterCraft} onPress={() => setActiveModal('craft')} />
+            <Chip menu label={filterStatus === 'all' ? 'Status' : STATUS_LABELS[filterStatus]} active={filterStatus !== 'all'} onPress={() => setActiveModal('status')} />
+          </ScrollView>
         }
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={Colors.primary} colors={[Colors.primary]} />}
         ListEmptyComponent={
-          <View style={styles.noResults}>
-            <Text style={styles.noResultsText}>No projects match{searchQuery.trim() ? ` "${searchQuery.trim()}"` : ' these filters'}</Text>
-          </View>
+          <EmptyState title="Nothing matches" text="Try a different search or filter." action={filtering ? 'Clear filters' : undefined} onAction={clearFilters} />
         }
-        renderItem={({ item }) => {
-          const coverUrl = getCoverUrl(item.project_photos);
-          const showBadge = item.status !== 'completed';
-          const badgeStyle = getStatusBadgeStyle(item.status);
-          return (
-            <TouchableOpacity
-              style={styles.card}
-              activeOpacity={0.7}
-              onPress={() => navigation.navigate('ProjectDetail', { projectId: item.id })}
-            >
-              <View style={styles.cardImageWrap}>
-                <PhotoThumb uri={coverUrl} />
-                {showBadge && (
-                  <View style={[styles.statusOverlay, { backgroundColor: badgeStyle.bg }]}>
-                    <Text style={[styles.statusOverlayText, { color: badgeStyle.text }]}>
-                      {STATUS_LABELS[item.status as StatusFilter] ?? item.status}
-                    </Text>
-                  </View>
-                )}
-                {item.project_photos.length > 1 && (
-                  <View style={styles.photoBadge}>
-                    <Ionicons name="images-outline" size={10} color="#FFF" />
-                    <Text style={styles.photoBadgeText}>{item.project_photos.length}</Text>
-                  </View>
-                )}
-              </View>
-              <Text style={styles.cardTitle} numberOfLines={1}>
-                {item.title}
-              </Text>
-              {item.craft_types?.name && (
-                <View style={styles.cardCraftRow}>
-                  <View style={[styles.craftDot, { backgroundColor: getCraftTypeColor(item.craft_types.name) }]} />
-                  <Text style={styles.cardCraft} numberOfLines={1}>
-                    {item.craft_types.name}
-                  </Text>
-                </View>
-              )}
-            </TouchableOpacity>
-          );
-        }}
+        ListFooterComponent={freeNote ? <Text style={styles.freeNote}>{freeNote}</Text> : null}
       />
 
-      {/* Status picker modal */}
-      <Modal visible={activeModal === 'status'} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Status</Text>
-              <TouchableOpacity onPress={() => setActiveModal(null)}>
-                <Text style={styles.modalDone}>Done</Text>
-              </TouchableOpacity>
-            </View>
-            {(Object.entries(STATUS_LABELS) as [StatusFilter, string][]).map(([value, label]) => (
-              <TouchableOpacity
-                key={value}
-                style={[styles.modalRow, filterStatus === value && styles.modalRowSelected]}
-                onPress={() => { setFilterStatus(value); setActiveModal(null); }}
-              >
-                <Text style={[styles.modalRowText, filterStatus === value && styles.modalRowTextSelected]}>
-                  {label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-      </Modal>
+      <Sheet visible={activeModal === 'status'} title="Status" onClose={closeSheet}>
+        {(Object.entries(STATUS_LABELS) as [StatusFilter, string][]).map(([value, label]) => (
+          <OptionRow key={value} label={label} selected={filterStatus === value} onPress={() => { setFilterStatus(value); closeSheet(); }} />
+        ))}
+      </Sheet>
+      <Sheet visible={activeModal === 'craft'} title="Craft" onClose={closeSheet}>
+        <OptionRow label="Any craft" selected={!filterCraft} onPress={() => { setFilterCraft(null); closeSheet(); }} />
+        {craftTypes.map((name) => (
+          <OptionRow key={name} label={name} selected={filterCraft === name} onPress={() => { setFilterCraft(name); closeSheet(); }} />
+        ))}
+      </Sheet>
+      <Sheet visible={activeModal === 'madeFor'} title="Made for" onClose={closeSheet}>
+        <OptionRow label="Anyone" selected={!person} onPress={() => { setFilterPerson(null); closeSheet(); }} />
+        {people.map((p) => (
+          <OptionRow key={p.key} label={`${p.name} (${p.count})`} selected={filterPerson === p.key} onPress={() => { setFilterPerson(p.key); closeSheet(); }} />
+        ))}
+      </Sheet>
 
-      {/* Craft type picker modal */}
-      <Modal visible={activeModal === 'craft'} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Craft Type</Text>
-              <TouchableOpacity onPress={() => setActiveModal(null)}>
-                <Text style={styles.modalDone}>Done</Text>
-              </TouchableOpacity>
-            </View>
-            <TouchableOpacity
-              style={[styles.modalRow, !filterCraft && styles.modalRowSelected]}
-              onPress={() => { setFilterCraft(null); setActiveModal(null); }}
-            >
-              <Text style={[styles.modalRowText, !filterCraft && styles.modalRowTextSelected]}>
-                All craft types
-              </Text>
-            </TouchableOpacity>
-            <FlatList
-              data={craftTypes}
-              keyExtractor={(item) => item}
-              renderItem={({ item }) => (
-                <TouchableOpacity
-                  style={[styles.modalRow, filterCraft === item && styles.modalRowSelected]}
-                  onPress={() => { setFilterCraft(item); setActiveModal(null); }}
-                >
-                  <Text style={[styles.modalRowText, filterCraft === item && styles.modalRowTextSelected]}>
-                    {item}
-                  </Text>
-                </TouchableOpacity>
-              )}
-            />
-          </View>
-        </View>
-      </Modal>
-
-      {/* Made for picker modal */}
-      <Modal visible={activeModal === 'madeFor'} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Made For</Text>
-              <TouchableOpacity onPress={() => setActiveModal(null)}>
-                <Text style={styles.modalDone}>Done</Text>
-              </TouchableOpacity>
-            </View>
-            <TouchableOpacity
-              style={[styles.modalRow, !filterMadeFor && styles.modalRowSelected]}
-              onPress={() => { setFilterMadeFor(null); setActiveModal(null); }}
-            >
-              <Text style={[styles.modalRowText, !filterMadeFor && styles.modalRowTextSelected]}>
-                Everyone
-              </Text>
-            </TouchableOpacity>
-            <FlatList
-              data={madeForValues}
-              keyExtractor={(item) => item}
-              renderItem={({ item }) => (
-                <TouchableOpacity
-                  style={[styles.modalRow, filterMadeFor === item && styles.modalRowSelected]}
-                  onPress={() => { setFilterMadeFor(item); setActiveModal(null); }}
-                >
-                  <Text style={[styles.modalRowText, filterMadeFor === item && styles.modalRowTextSelected]}>
-                    {item}
-                  </Text>
-                </TouchableOpacity>
-              )}
-            />
-          </View>
-        </View>
-      </Modal>
-
-      <FAB onPress={handleAddProject} />
+      <AddButton label="Add project" onPress={handleAddProject} />
     </View>
   );
 }
 
-function PhotoThumb({ uri }: { uri: string | null }) {
-  if (!uri) {
-    return (
-      <View style={[styles.cardImage, styles.cardImagePlaceholder]}>
-        <Image source={mascotIcon} style={styles.placeholderMascot} resizeMode="contain" />
-      </View>
-    );
-  }
-
-  return <Image source={{ uri }} style={styles.cardImage} />;
-}
-
-function FAB({ onPress }: { onPress: () => void }) {
-  return (
-    <TouchableOpacity
-      style={styles.fab}
-      onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onPress(); }}
-      activeOpacity={0.8}
-    >
-      <Text style={styles.fabText}>+</Text>
-    </TouchableOpacity>
-  );
-}
-
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.background,
+  container: { flex: 1, backgroundColor: Colors.background },
+  sort: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 40 },
+  sortText: { fontFamily: Fonts.bodyBold, fontSize: 15, color: Colors.onLavender },
+  search: {
+    flexDirection: 'row', alignItems: 'center', gap: Space.sm, height: 46, paddingHorizontal: 14, marginTop: Space.sm, marginBottom: 2,
+    borderRadius: Radius.pill, backgroundColor: '#FFFFFF80',
   },
-  // Header band
-  headerBand: {
-    backgroundColor: Colors.primaryLight,
-    paddingTop: 60,
-    paddingBottom: 16,
-    paddingHorizontal: 20,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  headerTitle: {
-    ...Typography.screenTitle,
-    color: '#4A3D6B',
-  },
-  sortButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(255,255,255,0.45)',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  sortButtonText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#4A3D6B',
-  },
-  headerTagline: {
-    fontSize: 14,
-    fontStyle: 'italic',
-    color: '#6B5B8A',
-    marginTop: 2,
-  },
-  // Search
-  searchRow: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-  },
-  searchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    height: 40,
-    gap: 8,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 15,
-    color: Colors.text,
-    paddingVertical: 0,
-  },
-  // Filter row
-  filterRow: {
-    flexDirection: 'row',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    gap: 8,
-  },
-  filterButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    height: 36,
-  },
-  filterButtonActive: {
-    backgroundColor: Colors.primaryUltraLight,
-    borderColor: Colors.primary,
-  },
-  filterButtonText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: Colors.text,
-    flex: 1,
-  },
-  filterButtonTextActive: {
-    color: Colors.primary,
-  },
-  // Empty / loading
-  centered: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: Colors.background,
-  },
-  emptyCard: {
-    backgroundColor: Colors.surface,
-    borderRadius: 20,
-    paddingVertical: 40,
-    paddingHorizontal: 32,
-    alignItems: 'center',
-    marginHorizontal: 32,
-  },
-  emptyMascot: {
-    width: 140,
-    height: 140,
-    marginBottom: 16,
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '500',
-    color: Colors.textSecondary,
-    marginBottom: 16,
-  },
-  emptyButton: {
-    backgroundColor: Colors.primary,
-    borderRadius: 24,
-    height: 52,
-    justifyContent: 'center',
-    paddingHorizontal: 28,
-  },
-  emptyButtonText: {
-    color: Colors.white,
-    fontSize: 16,
-    fontWeight: '500',
-  },
-  // Grid
-  grid: {
-    paddingHorizontal: 20,
-    paddingBottom: 100,
-  },
-  row: {
-    gap: CARD_GAP,
-    marginBottom: CARD_GAP,
-  },
-  card: {
-    width: CARD_WIDTH,
-    backgroundColor: Colors.surface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    overflow: 'hidden',
-  },
-  cardImageWrap: {
-    position: 'relative',
-  },
-  cardImage: {
-    width: '100%',
-    height: CARD_WIDTH,
-    backgroundColor: Colors.surfaceElevated,
-  },
-  cardImagePlaceholder: {
-    backgroundColor: Colors.primaryLight,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  placeholderMascot: {
-    width: 48,
-    height: 48,
-    opacity: 0.6,
-  },
-  // Status badge overlaid on photo
-  statusOverlay: {
-    position: 'absolute',
-    bottom: 8,
-    left: 8,
-    borderRadius: 8,
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-  },
-  statusOverlayText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  photoBadge: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    borderRadius: 10,
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    gap: 3,
-  },
-  photoBadgeText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#FFF',
-  },
-  cardTitle: {
-    ...Typography.cardTitle,
-    marginTop: 8,
-    marginHorizontal: 10,
-  },
-  cardCraftRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 3,
-    marginHorizontal: 10,
-    marginBottom: 10,
-  },
-  craftDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    marginRight: 5,
-  },
-  cardCraft: {
-    ...Typography.cardSubtitle,
-  },
-  noResults: {
-    paddingVertical: 40,
-    alignItems: 'center',
-  },
-  noResultsText: {
-    fontSize: 15,
-    color: Colors.textSecondary,
-  },
-  // Modals
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    backgroundColor: Colors.surface,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    maxHeight: '60%',
-    paddingBottom: 34,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: Colors.text,
-  },
-  modalDone: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: Colors.text,
-  },
-  modalRow: {
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.border,
-  },
-  modalRowSelected: {
-    backgroundColor: Colors.primaryUltraLight,
-  },
-  modalRowText: {
-    fontSize: 16,
-    color: Colors.text,
-  },
-  modalRowTextSelected: {
-    color: Colors.primary,
-    fontWeight: '500',
-  },
-  // FAB
-  fab: {
-    position: 'absolute',
-    bottom: 24,
-    right: 20,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: Colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  fabText: {
-    color: Colors.white,
-    fontSize: 28,
-    lineHeight: 30,
-    fontWeight: '500',
-  },
+  searchInput: { flex: 1, minWidth: 0, height: '100%', fontFamily: Fonts.body, fontSize: 16, color: Colors.onLavender },
+  filters: { marginHorizontal: -GUTTER, marginBottom: Space.lg, flexGrow: 0 },
+  filtersContent: { gap: Space.sm, paddingHorizontal: GUTTER },
+  grid: { flexGrow: 1, paddingHorizontal: GUTTER, paddingTop: Space.md, paddingBottom: 100 },
+  freeNote: { ...Typography.small, fontSize: 14, textAlign: 'center', marginTop: Space.xs },
 });
