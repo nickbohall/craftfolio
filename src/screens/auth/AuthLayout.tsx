@@ -1,7 +1,8 @@
 import React from 'react';
-import { Image, KeyboardAvoidingView, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Image, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BackButton, Button, NavBar, ScallopEdge } from '../../components/ui';
+import { KeyboardSpace } from '../../components/KeyboardSpace';
 import { Colors } from '../../constants/colors';
 import { GUTTER, Radius, Space, Typography } from '../../constants/typography';
 
@@ -15,7 +16,7 @@ export function AuthLayout({ hero, title, text, onBack, children }: {
   const { height } = useWindowDimensions();
   const mascotSize = height < 640 ? 76 : 112;
   return (
-    <KeyboardAvoidingView style={styles.container} behavior="padding">
+    <KeyboardSpace style={styles.container}>
       {!hero && <NavBar left={onBack && <BackButton onPress={onBack} />} />}
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, paddingBottom: insets.bottom + Space.xl }}>
         {hero && (
@@ -34,7 +35,7 @@ export function AuthLayout({ hero, title, text, onBack, children }: {
           {children}
         </View>
       </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardSpace>
   );
 }
 

@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, Modal, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Modal, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../../constants/colors';
 import { Fonts, GUTTER } from '../../constants/typography';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { IconButton } from '../ui';
+import { ZoomPage } from './ZoomPage';
 
 /** One photo, with a spinner until it is there and a line of text if it never comes. */
 function WholePhoto({ uri, width, height, label }: { uri: string; width: number; height: number; label: string }) {
@@ -33,7 +34,8 @@ export function PhotoViewer({ photos, title, start, onClose }: {
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
   const [index, setIndex] = useState(0);
-  useEffect(() => { if (start != null) setIndex(start); }, [start]);
+  const [zoomed, setZoomed] = useState(false);
+  useEffect(() => { setZoomed(false); if (start != null) setIndex(start); }, [start]);
   const close = () => onClose(index);
 
   return (
@@ -41,16 +43,13 @@ export function PhotoViewer({ photos, title, start, onClose }: {
       <StatusBar style="light" />
       <View style={styles.page}>
         <FlatList
-          data={photos} keyExtractor={(photo) => photo.id} horizontal pagingEnabled showsHorizontalScrollIndicator={false}
+          data={photos} keyExtractor={(photo) => photo.id} horizontal pagingEnabled scrollEnabled={!zoomed} showsHorizontalScrollIndicator={false}
           initialScrollIndex={start ?? 0} getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
           onScroll={(e) => setIndex(Math.max(0, Math.min(photos.length - 1, Math.round(e.nativeEvent.contentOffset.x / width))))} scrollEventThrottle={16}
           renderItem={({ item, index: i }) => (
-            <ScrollView
-              style={{ width, height }} contentContainerStyle={{ width, height }} maximumZoomScale={4} minimumZoomScale={1} bouncesZoom centerContent
-              showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}
-            >
+            <ZoomPage width={width} height={height} active={i === index} onZoom={setZoomed}>
               <WholePhoto uri={item.storage_url} width={width} height={height} label={`${title}, photo ${i + 1} of ${photos.length}`} />
-            </ScrollView>
+            </ZoomPage>
           )}
         />
         <View style={[styles.top, { top: Math.max(insets.top, 12) + 4 }]} pointerEvents="box-none">

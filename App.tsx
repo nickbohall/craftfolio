@@ -5,6 +5,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from 'expo-font';
+import { StatusBar } from 'expo-status-bar';
 import { Fredoka_500Medium } from '@expo-google-fonts/fredoka/500Medium';
 import { Fredoka_600SemiBold } from '@expo-google-fonts/fredoka/600SemiBold';
 import { Figtree_400Regular } from '@expo-google-fonts/figtree/400Regular';
@@ -85,6 +86,8 @@ function TabNavigator() {
 export default function App() {
   return (
     <AuthProvider>
+      {/* Android's own default is white, which can't be seen on cream. */}
+      <StatusBar style="dark" />
       <PremiumProvider>
         <AppContent />
       </PremiumProvider>

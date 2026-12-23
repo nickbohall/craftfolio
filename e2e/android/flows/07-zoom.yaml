@@ -1,0 +1,20 @@
+appId: com.getcraftfolio.app.e2e
+name: Swipe and zoom photos
+---
+- runFlow: { file: ../steps/sign-in.yaml, env: { PROJECTS: "1", PAID: "false", NEW: "false" } }
+- extendedWaitUntil: { visible: "Granny square blanket.*", timeout: 20000 }
+- tapOn: "Granny square blanket.*"
+- tapOn: "Granny square blanket, photo 1 of 3"
+- assertVisible: "1 of 3"
+- doubleTapOn: { point: "30%,40%" }
+- takeScreenshot: zoom-1-in
+- swipe: { start: "30%,40%", end: "70%,60%", duration: 500 }
+- assertVisible: "1 of 3"
+- swipe: { start: "85%,50%", end: "15%,50%", duration: 80 }
+- assertVisible: "1 of 3"
+- takeScreenshot: zoom-2-dragged
+- doubleTapOn: { point: "50%,50%" }
+- takeScreenshot: zoom-3-out
+- swipe: { start: "85%,50%", end: "15%,50%", duration: 300 }
+- assertVisible: "2 of 3"
+- takeScreenshot: zoom-4-next

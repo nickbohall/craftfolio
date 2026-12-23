@@ -1,0 +1,43 @@
+appId: com.getcraftfolio.app.e2e
+name: Add a project with library photos and the keyboard
+---
+- runFlow: { file: ../steps/sign-in.yaml, env: { PROJECTS: "0", PAID: "false", NEW: "false" } }
+- extendedWaitUntil: { visible: "What have you made?", timeout: 20000 }
+- tapOn: ".*(Add|Start) your first project"
+- tapOn: ".*Choose from library"
+- tapOn: { text: "Photo taken on.*", index: 0 }
+- tapOn: { text: "Photo taken on.*", index: 1 }
+- tapOn: { text: "Photo taken on.*", index: 2 }
+- takeScreenshot: project-1-picker
+- tapOn: "(Add|Done).*"
+- extendedWaitUntil: { visible: "Cover photo, 1 of 3", timeout: 15000 }
+- takeScreenshot: project-2-photos
+- tapOn: "Next"
+- assertVisible: "About this project"
+- tapOn: "Title"
+- inputText: "Tea cosy"
+- tapOn: "Made for"
+- inputText: "Gran"
+- takeScreenshot: project-3-made-for
+- hideKeyboard
+- tapOn: "Finished"
+- takeScreenshot: project-4-finished
+- tapOn: "Today"
+- scrollUntilVisible: { element: "Notes", centerElement: true }
+- tapOn: "Notes"
+- inputText: "Two strands held together. Size down for the brim, and block it flat."
+- assertVisible: "Notes"
+- takeScreenshot: project-5-notes-keyboard
+- hideKeyboard
+- scrollUntilVisible: { element: "Save project" }
+- tapOn: "Save project"
+- extendedWaitUntil: { visible: "It’s in your journal now.", timeout: 30000 }
+- waitForAnimationToEnd: { timeout: 4000 }
+- takeScreenshot: project-6-saved
+- runScript:
+    file: ../steps/sql.js
+    env:
+      SQL: "select p.title = 'Tea cosy' and p.made_for = 'Gran' and p.status = 'completed' and p.date_completed is not null and (select count(*) from project_photos where project_id = p.id) = 3 as ok from projects p where user_id = '${output.user.id}'"
+- tapOn: "See it in my journal"
+- assertVisible: "Tea cosy.*"
+- takeScreenshot: project-7-journal

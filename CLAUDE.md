@@ -21,9 +21,11 @@ you used. Works for any craft, not just knitting. "Your handmade portfolio."
     npm run check       # types and unit tests
     npm run e2e:build   # rebuild the browser test version (about 20 s)
     npm run e2e         # real screens against a local copy of the backend; see e2e/README.md
+    npm run phone:build # rebuild the Android test app on this PC (about 1 min)
+    npm run phone       # the same backend on a virtual Android phone (about 7 min; add a word to run some flows)
 
-Look at `e2e/shots/` after any visual change. A phone is still needed for the camera, real purchases,
-Apple/Google sign-in, keyboards and native layout.
+Look at `e2e/shots/` after any visual change. Before sending Nick an Android build, run the phone flows too.
+A real phone or store account is still needed for the real camera, purchases, and Apple/Google sign-in.
 
 ## Rules
 

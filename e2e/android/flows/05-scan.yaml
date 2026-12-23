@@ -1,0 +1,15 @@
+appId: com.getcraftfolio.app.e2e
+name: Scan a yarn label with the camera
+---
+- runScript: ../steps/label.js
+- runFlow: { file: ../steps/sign-in.yaml, env: { PROJECTS: "1", PAID: "true", NEW: "false" } }
+- extendedWaitUntil: { visible: "Granny square blanket.*", timeout: 20000 }
+- tapOn: "Stash.*"
+- tapOn: "Add to stash"
+- tapOn: "Scan a label.*"
+- extendedWaitUntil: { visible: { id: ".*shutter_button" }, timeout: 10000 }
+- tapOn: { id: ".*shutter_button" }
+- tapOn: { id: ".*done_button" }
+- extendedWaitUntil: { visible: "Filled in below. Check it over.", timeout: 20000 }
+- assertVisible: "Aguas"
+- takeScreenshot: scan-1-filled

@@ -1,0 +1,13 @@
+appId: com.getcraftfolio.app.e2e
+---
+- runScript:
+    file: seed.js
+    env: { PROJECTS: "${PROJECTS}", PAID: "${PAID}", NEW: "${NEW}" }
+- launchApp: { clearState: true }
+- extendedWaitUntil: { visible: "Your handmade portfolio.", timeout: 30000 }
+- tapOn: "Email"
+- inputText: "${output.user.email}"
+- tapOn: "Password"
+- inputText: "${output.user.password}"
+- hideKeyboard
+- tapOn: "Sign in"

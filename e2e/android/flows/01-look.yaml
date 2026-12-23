@@ -1,0 +1,15 @@
+appId: com.getcraftfolio.app.e2e
+name: Look at the main screens
+---
+- runFlow: { file: ../steps/sign-in.yaml, env: { PROJECTS: "8", PAID: "false", NEW: "false" } }
+- extendedWaitUntil: { visible: "Granny square blanket.*", timeout: 20000 }
+- takeScreenshot: look-1-journal
+- tapOn: "Granny square blanket.*"
+- extendedWaitUntil: { visible: "Edit project", timeout: 10000 }
+- takeScreenshot: look-2-project
+- tapOn: "Back"
+- tapOn: "Stash.*"
+- assertVisible: ".*Cascade.*"
+- takeScreenshot: look-3-stash
+- tapOn: "Profile.*"
+- takeScreenshot: look-4-profile

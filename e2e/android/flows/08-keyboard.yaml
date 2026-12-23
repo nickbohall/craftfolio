@@ -1,0 +1,25 @@
+appId: com.getcraftfolio.app.e2e
+name: The keyboard never covers a sheet, and leaves no gap behind
+---
+- runFlow: { file: ../steps/sign-in.yaml, env: { PROJECTS: "1", PAID: "false", NEW: "false" } }
+- extendedWaitUntil: { visible: "Granny square blanket.*", timeout: 20000 }
+- tapOn: "Granny square blanket.*"
+- tapOn: "Edit project"
+- assertVisible: "Pattern name"
+- tapOn: "Title"
+- hideKeyboard
+# Before the fix, a blank strip hid this last row once the keyboard had been open.
+- assertVisible: "Pattern name"
+- takeScreenshot: keyboard-1-closed
+- tapOn: "Cancel"
+- scrollUntilVisible: { element: ".*2 skeins.*", centerElement: true }
+- tapOn: ".*2 skeins.*"
+- assertVisible: "Amount used"
+- waitForAnimationToEnd: { timeout: 3000 }
+# The keyboard opens by itself, and Save stays above it.
+- assertVisible: "Save"
+- takeScreenshot: keyboard-2-sheet
+- pressKey: Backspace
+- inputText: "3"
+- tapOn: "Save"
+- assertVisible: ".*3 skeins.*"

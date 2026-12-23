@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
-import { Alert, Image, Keyboard, KeyboardAvoidingView, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Alert, Image, Keyboard, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { KeyboardSpace } from '../KeyboardSpace';
 import { Colors } from '../../constants/colors';
 import { GUTTER, Radius, Space, Typography } from '../../constants/typography';
 import { parseAmount, toDateString } from '../../lib/forms';
@@ -174,7 +175,7 @@ export function ProjectForm({ screenTitle, intro, initial, projectId, onSave, on
   }
 
   return (
-    <KeyboardAvoidingView style={styles.container} behavior="padding">
+    <KeyboardSpace style={styles.container}>
       <NavBar
         title={intro ? undefined : screenTitle}
         left={<NavAction label="Cancel" onPress={() => navigation.goBack()} disabled={saving} />}
@@ -248,7 +249,7 @@ export function ProjectForm({ screenTitle, intro, initial, projectId, onSave, on
           {submitLabel && <Button label={submitLabel} onPress={save} loading={saving} style={styles.submit} />}
         </View>
       </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardSpace>
   );
 }
 
