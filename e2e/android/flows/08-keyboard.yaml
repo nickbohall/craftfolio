@@ -15,5 +15,11 @@ name: The keyboard never covers a sheet, and leaves no gap behind
 - scrollUntilVisible: { element: ".*2 skeins.*", centerElement: true }
 - tapOn: ".*2 skeins.*"
 - assertVisible: "Amount used"
+- waitForAnimationToEnd: { timeout: 3000 }
+# The keyboard opens by itself, and Save stays above it.
 - assertVisible: "Save"
 - takeScreenshot: keyboard-2-sheet
+- pressKey: Backspace
+- inputText: "3"
+- tapOn: "Save"
+- assertVisible: ".*3 skeins.*"

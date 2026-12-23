@@ -10,6 +10,8 @@ name: Swipe and zoom photos
 - takeScreenshot: zoom-1-in
 - swipe: { start: "30%,40%", end: "70%,60%", duration: 500 }
 - assertVisible: "1 of 3"
+- swipe: { start: "85%,50%", end: "15%,50%", duration: 80 }
+- assertVisible: "1 of 3"
 - takeScreenshot: zoom-2-dragged
 - doubleTapOn: { point: "50%,50%" }
 - takeScreenshot: zoom-3-out

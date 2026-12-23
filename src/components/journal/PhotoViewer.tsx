@@ -34,7 +34,8 @@ export function PhotoViewer({ photos, title, start, onClose }: {
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
   const [index, setIndex] = useState(0);
-  useEffect(() => { if (start != null) setIndex(start); }, [start]);
+  const [zoomed, setZoomed] = useState(false);
+  useEffect(() => { setZoomed(false); if (start != null) setIndex(start); }, [start]);
   const close = () => onClose(index);
 
   return (
@@ -42,11 +43,11 @@ export function PhotoViewer({ photos, title, start, onClose }: {
       <StatusBar style="light" />
       <View style={styles.page}>
         <FlatList
-          data={photos} keyExtractor={(photo) => photo.id} horizontal pagingEnabled showsHorizontalScrollIndicator={false}
+          data={photos} keyExtractor={(photo) => photo.id} horizontal pagingEnabled scrollEnabled={!zoomed} showsHorizontalScrollIndicator={false}
           initialScrollIndex={start ?? 0} getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
           onScroll={(e) => setIndex(Math.max(0, Math.min(photos.length - 1, Math.round(e.nativeEvent.contentOffset.x / width))))} scrollEventThrottle={16}
           renderItem={({ item, index: i }) => (
-            <ZoomPage width={width} height={height} active={i === index}>
+            <ZoomPage width={width} height={height} active={i === index} onZoom={setZoomed}>
               <WholePhoto uri={item.storage_url} width={width} height={height} label={`${title}, photo ${i + 1} of ${photos.length}`} />
             </ZoomPage>
           )}

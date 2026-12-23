@@ -54,7 +54,8 @@ adb('logcat', '-c');
 rmSync(shots, { recursive: true, force: true });
 mkdirSync(shots, { recursive: true });
 const flows = readdirSync('e2e/android/flows').filter((f) => f.endsWith('.yaml') && (!names.length || names.some((n) => f.includes(n))));
-const run = spawnSync(`maestro.bat test --test-output-dir "${shots}" -e PORT=${port} ${flows.map((f) => `"e2e/android/flows/${f}"`).join(' ')}`, { shell: true, env, stdio: 'inherit' });
+const emulator = adb('get-serialno').stdout.trim(); // a real phone may be plugged in too
+const run = spawnSync(`maestro.bat --device ${emulator} test --test-output-dir "${shots}" -e PORT=${port} ${flows.map((f) => `"e2e/android/flows/${f}"`).join(' ')}`, { shell: true, env, stdio: 'inherit' });
 
 const crashes = adb('logcat', '-d', '-s', 'AndroidRuntime:E', 'ReactNativeJS:E').stdout.split('\n').filter((l) => /FATAL|ReactNativeJS/.test(l) && !l.includes('[RevenueCat]')); // the test store key is fake
 if (crashes.length) console.log(`\nThe app logged errors:\n${[...new Set(crashes)].slice(0, 20).join('\n')}`);

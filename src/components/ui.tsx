@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  ActivityIndicator, Image, ImageSourcePropType, Modal, Pressable, ScrollView,
+  ActivityIndicator, Image, ImageSourcePropType, Modal, Platform, Pressable, ScrollView,
   StyleProp, StyleSheet, Text, TextInput, TextInputProps, TextStyle, TouchableOpacity, View, ViewStyle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -190,14 +190,23 @@ export function GiftTag({ name, note, style }: { name: string; note?: string | n
 
 type FieldProps = TextInputProps & { label?: string; hint?: string; error?: string | null; right?: React.ReactNode; containerStyle?: StyleProp<ViewStyle> };
 
-export const Field = React.forwardRef<TextInput, FieldProps>(function Field({ label, hint, error, right, containerStyle, style, ...input }, ref) {
+export const Field = React.forwardRef<TextInput, FieldProps>(function Field({ label, hint, error, right, containerStyle, style, autoFocus, ...input }, ref) {
   const [focused, setFocused] = React.useState(false);
+  const box = React.useRef<TextInput>(null);
+  React.useImperativeHandle(ref, () => box.current!);
+  // Android ignores a keyboard request made before a sheet's window has opened, so there it is asked for a moment later.
+  const focusLater = Platform.OS === 'android' && !!autoFocus;
+  React.useEffect(() => {
+    if (!focusLater) return;
+    const timer = setTimeout(() => box.current?.focus(), 350);
+    return () => clearTimeout(timer);
+  }, [focusLater]);
   return (
     <View style={[styles.field, containerStyle]}>
       {!!label && <Text style={styles.fieldLabel}>{label}</Text>}
       <View style={[styles.inputBox, focused && styles.inputFocused, !!error && styles.inputError]}>
         <TextInput
-          ref={ref} accessibilityLabel={label ?? input.placeholder} accessibilityHint={error || hint} placeholderTextColor={Colors.textTertiary} {...input}
+          ref={box} autoFocus={autoFocus && !focusLater} accessibilityLabel={label ?? input.placeholder} accessibilityHint={error || hint} placeholderTextColor={Colors.textTertiary} {...input}
           onFocus={(e) => { setFocused(true); input.onFocus?.(e); }}
           onBlur={(e) => { setFocused(false); input.onBlur?.(e); }}
           style={[styles.input, input.multiline && styles.inputMultiline, style]}

@@ -4,7 +4,7 @@ import { Animated, PanResponder, Platform, ScrollView, View, type GestureRespond
 const MAX = 4;
 const DOUBLE_TAP = 2.5;
 
-type Props = { width: number; height: number; active: boolean; children: React.ReactNode };
+type Props = { width: number; height: number; active: boolean; onZoom: (zoomed: boolean) => void; children: React.ReactNode };
 
 /** One page of the photo viewer: pinch or double-tap to look closer, then drag around. */
 export function ZoomPage(props: Props) {
@@ -23,24 +23,28 @@ export function ZoomPage(props: Props) {
 
 const spread = (e: GestureResponderEvent) => {
   const [a, b] = e.nativeEvent.touches;
-  return Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
+  return Math.max(1, Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY));
 };
 const middle = (e: GestureResponderEvent) => {
   const t = e.nativeEvent.touches;
   return { x: t.reduce((sum, p) => sum + p.pageX, 0) / t.length, y: t.reduce((sum, p) => sum + p.pageY, 0) / t.length };
 };
 
-function AndroidZoom({ width, height, active, children }: Props) {
+function AndroidZoom({ width, height, active, onZoom, children }: Props) {
   const scale = useRef(new Animated.Value(1)).current;
   const x = useRef(new Animated.Value(0)).current;
   const y = useRef(new Animated.Value(0)).current;
   const now = useRef({ scale: 1, x: 0, y: 0 });
   const size = useRef({ width, height });
   size.current = { width, height };
+  const report = useRef(onZoom);
+  report.current = onZoom;
 
   /** Moves the photo, never past its edges. */
   const show = (s: number, dx: number, dy: number) => {
     const zoom = Math.max(1, Math.min(MAX, s));
+    // While zoomed, the list must not take a quick drag for a swipe to the next photo.
+    if (zoom > 1.01 !== now.current.scale > 1.01) report.current(zoom > 1.01);
     const [mx, my] = [(size.current.width * (zoom - 1)) / 2, (size.current.height * (zoom - 1)) / 2];
     now.current = { scale: zoom, x: Math.max(-mx, Math.min(mx, dx)), y: Math.max(-my, Math.min(my, dy)) };
     scale.setValue(zoom); x.setValue(now.current.x); y.setValue(now.current.y);
