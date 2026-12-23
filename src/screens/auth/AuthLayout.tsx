@@ -1,5 +1,5 @@
 import React from 'react';
-import { Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Image, KeyboardAvoidingView, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BackButton, Button, NavBar, ScallopEdge } from '../../components/ui';
 import { Colors } from '../../constants/colors';
@@ -15,7 +15,7 @@ export function AuthLayout({ hero, title, text, onBack, children }: {
   const { height } = useWindowDimensions();
   const mascotSize = height < 640 ? 76 : 112;
   return (
-    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={styles.container} behavior="padding">
       {!hero && <NavBar left={onBack && <BackButton onPress={onBack} />} />}
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, paddingBottom: insets.bottom + Space.xl }}>
         {hero && (

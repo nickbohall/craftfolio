@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  ActivityIndicator, Image, ImageSourcePropType, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
+  ActivityIndicator, Image, ImageSourcePropType, KeyboardAvoidingView, Modal, Pressable, ScrollView,
   StyleProp, StyleSheet, Text, TextInput, TextInputProps, TextStyle, TouchableOpacity, View, ViewStyle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -234,7 +234,7 @@ export function Sheet({ visible, title, onClose, children, scroll = true }: { vi
   const reduced = useReducedMotion();
   return (
     <Modal visible={visible} animationType={reduced ? 'fade' : 'slide'} transparent onRequestClose={onClose}>
-      <KeyboardAvoidingView style={styles.sheetWrap} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={styles.sheetWrap} behavior="padding">
         <Pressable style={styles.sheetBackdrop} onPress={onClose} accessibilityLabel="Close" />
         <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
           <View style={styles.sheetHeader}>
