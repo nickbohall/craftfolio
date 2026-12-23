@@ -9,7 +9,7 @@ const port = Number(process.env.E2E_PORT ?? 4810);
 
 // Browser tests of the real app screens against the local backend in e2e/server.ts.
 export default defineConfig({
-  testDir: './e2e/tests',
+  testDir: process.env.E2E_TESTS ?? './e2e/tests',
   timeout: 30_000,
   fullyParallel: true,
   workers: 6,
