@@ -48,3 +48,8 @@ create trigger skip_existing_user_insert
   before insert on public.users
   for each row execute function public.skip_existing_user_insert();
 grant insert (id, email, display_name, portfolio_slug) on public.users to anon;
+
+-- 3. Accounts created through the old trigger never got a slug, so their portfolio link was broken.
+update public.users
+set portfolio_slug = 'crafter-' || left(replace(id::text, '-', ''), 8)
+where portfolio_slug is null;
