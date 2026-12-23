@@ -34,21 +34,15 @@ export async function signUpWithEmail(email: string, password: string, displayNa
   const { data: authData, error: authError } = await supabase.auth.signUp({
     email,
     password,
+    // A database trigger creates the users row from this (see 00007_fix_signup.sql).
+    options: { data: { display_name: displayName.trim() } },
   });
 
   if (authError) throw authError;
   if (!authData.user) throw new Error('Sign up succeeded but no user returned');
 
-  const { error: insertError } = await supabase.from('users').insert({
-    id: authData.user.id,
-    email,
-    display_name: displayName,
-    portfolio_slug: generateSlug(displayName),
-  });
-
-  if (insertError) throw insertError;
-
-  if (authData.user) {
+  // No session yet means the address still has to be confirmed.
+  if (authData.session) {
     await logInPurchases(authData.user.id).catch((e) => {
       if (__DEV__) console.warn('[auth] logInPurchases after signUp failed:', e?.message ?? e);
     });
@@ -170,6 +164,11 @@ export async function signInWithApple(): Promise<void> {
     if (insertError && __DEV__) {
       console.warn('[auth] users insert after Apple signIn failed:', insertError.message);
     }
+  } else if (!existing.display_name && appleDisplayName) {
+    await supabase
+      .from('users')
+      .update({ display_name: appleDisplayName, portfolio_slug: generateSlug(appleDisplayName) })
+      .eq('id', data.user.id);
   }
 
   await logInPurchases(data.user.id).catch((e) => {

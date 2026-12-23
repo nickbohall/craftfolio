@@ -2,13 +2,13 @@
 -- writes id/email/display_name/portfolio_slug and ignores the result of its is_paid update.
 
 -- 1. Clients can no longer set is_paid. Only the service role (edge functions) can.
-revoke insert, update on public.users from anon, authenticated;
+revoke all on public.users from anon, authenticated;
+grant select on public.users to authenticated;
 grant insert (id, email, display_name, avatar_url, portfolio_slug) on public.users to authenticated;
 grant update (display_name, avatar_url, portfolio_slug) on public.users to authenticated;
 
 -- 2. Public portfolio lookups (made by the website as anon) no longer expose email or is_paid.
 --    Signed-in users only ever see their own row.
-revoke select on public.users from anon;
 grant select (id, display_name, avatar_url, portfolio_slug) on public.users to anon;
 drop policy if exists "users_select_public" on public.users;
 create policy "users_select_public" on public.users
@@ -45,3 +45,27 @@ end;
 $$;
 revoke execute on function public.consume_scan(uuid, integer) from public, anon, authenticated;
 grant execute on function public.consume_scan(uuid, integer) to service_role;
+
+-- 4. Photo files: only uploads were allowed, so removing a photo in the app silently left the
+--    file behind. Let people see and delete files in their own folder.
+create policy "photos_select_own_files" on storage.objects
+  for select to authenticated
+  using (bucket_id = 'project-photos' and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy "photos_delete_own_files" on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'project-photos' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- 5. Shared project pages list materials, but visitors had no read access to them. Expose only
+--    the columns the page shows, and only for materials used in a shared project.
+revoke all on public.materials from anon;
+grant select (id, material_type, brand, name, color_name, color_code, fiber_content, yarn_weight,
+  needle_size_mm, needle_size_us, needle_type) on public.materials to anon;
+create policy "materials_public_read" on public.materials
+  for select to anon using (
+    exists (
+      select 1
+      from public.project_materials pm
+      join public.projects p on p.id = pm.project_id
+      where pm.material_id = materials.id and p.is_shareable
+    )
+  );

@@ -8,6 +8,7 @@ import {
   StyleSheet,
   KeyboardAvoidingView,
   Platform,
+  Alert,
 } from 'react-native';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -59,7 +60,14 @@ export default function SignUpScreen({ navigation }: Props) {
     setError('');
     setLoading(true);
     try {
-      await signUpWithEmail(email, password, displayName);
+      const { session } = await signUpWithEmail(email, password, displayName);
+      if (!session) {
+        Alert.alert(
+          'Check your email',
+          `We sent a confirmation link to ${email.trim()}. Open it, then sign in.`,
+          [{ text: 'OK', onPress: () => navigation.navigate('SignIn') }],
+        );
+      }
     } catch (e: any) {
       setError(e.message || 'Failed to create account.');
     } finally {
