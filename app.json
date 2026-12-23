@@ -59,7 +59,8 @@
         {
           "cameraPermission": "Craftfolio needs camera access so you can take photos of your projects and material labels."
         }
-      ]
+      ],
+      "expo-font"
     ],
     "extra": {
       "eas": {

@@ -12,6 +12,7 @@ if (process.env.CRAFTFOLIO_E2E === '1') {
   const shims = path.join(__dirname, 'e2e', 'shims');
   const map = {
     'react-native': 'react-native.tsx',
+    'react-native-safe-area-context': 'safe-area.ts',
     'expo-secure-store': 'expo-secure-store.ts',
     'expo-file-system': 'expo-file-system.ts',
     'expo-image-picker': 'expo-image-picker.ts',

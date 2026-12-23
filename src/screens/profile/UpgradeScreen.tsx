@@ -1,27 +1,32 @@
-import React, { useEffect } from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  ActivityIndicator,
-  Alert,
-  Linking,
-  Image,
-} from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Alert, Image, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../../constants/colors';
+import { GUTTER, Radius, Space, Typography } from '../../constants/typography';
+import { Button, IconButton, ScallopEdge } from '../../components/ui';
 import { usePremium } from '../../hooks/usePremium';
 import { track } from '../../lib/analytics';
+import { FALLBACK_PRICE, FREE_PROJECT_LIMIT } from '../../lib/plan';
+import { getPremiumPrice } from '../../lib/revenuecat';
 
-const TERMS_URL = 'https://www.getcraftfolio.com/terms';
-const PRIVACY_URL = 'https://www.getcraftfolio.com/privacy';
+const mascotHappy = require('../../../assets/images/mascot-happy.png');
+const TERMS_URL = 'https://getcraftfolio.com/terms';
+const PRIVACY_URL = 'https://getcraftfolio.com/privacy';
+
+const BENEFITS = [
+  { icon: 'images', title: 'Every project you make', text: `Free keeps ${FREE_PROJECT_LIMIT}. Pro keeps them all.` },
+  { icon: 'scan', title: 'Label scanning', text: 'Photograph a yarn band or floss label and the details fill themselves in.' },
+] as const;
 
 export default function UpgradeScreen({ navigation }: any) {
   const { isPremium, loading, purchase, restore } = usePremium();
+  const [price, setPrice] = useState(FALLBACK_PRICE);
+  const insets = useSafeAreaInsets();
 
   useEffect(() => {
     track('upgrade_viewed');
+    getPremiumPrice().then((p) => { if (p) setPrice(p); });
   }, []);
 
   const handlePurchase = async () => {
@@ -34,208 +39,63 @@ export default function UpgradeScreen({ navigation }: any) {
 
   const openLink = (url: string) => Linking.openURL(url).catch(() => {});
 
-  if (isPremium) {
-    return (
-      <View style={styles.container}>
-        <Image
-          source={require('../../../assets/images/mascot-happy.png')}
-          style={styles.mascot}
-          resizeMode="contain"
-        />
-        <View style={styles.premiumBadgeLarge}>
-          <Ionicons name="sparkles" size={16} color="#4A3D6B" />
-          <Text style={styles.premiumBadgeLargeText}>Premium</Text>
-        </View>
-        <Text style={styles.title}>You're all set!</Text>
-        <Text style={styles.subtitle}>
-          Thanks for supporting Craftfolio. You have full access to every
-          feature — unlimited projects, AI material scanning, and shareable
-          links.
-        </Text>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => navigation.goBack()}
-        >
-          <Text style={styles.backButtonText}>Go Back</Text>
-        </TouchableOpacity>
-      </View>
-    );
-  }
-
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>Unlock Craftfolio</Text>
-      <Text style={styles.subtitle}>One-time purchase. No subscription.</Text>
-
-      <View style={styles.features}>
-        <Text style={styles.feature}>Unlimited projects</Text>
-        <Text style={styles.feature}>AI material scanning</Text>
-        <Text style={styles.feature}>Shareable project links</Text>
+      <View style={[styles.hero, { paddingTop: Math.max(insets.top, 12) + 6 }]}>
+        <IconButton icon="close" label="Close" onPress={() => navigation.goBack()} color={Colors.onLavender} size={26} style={styles.close} />
+        <Image source={mascotHappy} style={styles.mascot} resizeMode="contain" />
+        <Text style={styles.title} accessibilityRole="header">
+          {isPremium ? 'You have Craftfolio Pro' : 'Keep everything you make'}
+        </Text>
+        <Text style={styles.subtitle}>
+          {isPremium ? 'Thank you for supporting a small app.' : 'Pay once. It’s yours for good, with no subscription.'}
+        </Text>
       </View>
+      <ScallopEdge />
 
-      <Text style={styles.price}>$4.99</Text>
+      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + Space.xl }]}>
+        {BENEFITS.map((b) => (
+          <View key={b.title} style={styles.benefit}>
+            <View style={styles.benefitIcon}><Ionicons name={b.icon} size={22} color={Colors.primary} /></View>
+            <View style={styles.benefitText}>
+              <Text style={styles.benefitTitle}>{b.title}</Text>
+              <Text style={styles.benefitDetail}>{b.text}</Text>
+            </View>
+          </View>
+        ))}
 
-      <TouchableOpacity
-        style={[styles.purchaseButton, loading && styles.buttonDisabled]}
-        onPress={handlePurchase}
-        disabled={loading}
-      >
-        {loading ? (
-          <ActivityIndicator color={Colors.white} />
+        {isPremium ? (
+          <Button label="Done" onPress={() => navigation.goBack()} style={styles.buy} />
         ) : (
-          <Text style={styles.purchaseButtonText}>Unlock Craftfolio</Text>
+          <>
+            <Button label={`Get Pro for ${price}`} onPress={handlePurchase} loading={loading} style={styles.buy} />
+            <Button label="Restore purchase" kind="link" onPress={restore} disabled={loading} />
+            <Text style={styles.legal}>
+              One-time purchase, charged to your store account. See the{' '}
+              <Text style={styles.legalLink} onPress={() => openLink(TERMS_URL)}>terms</Text> and{' '}
+              <Text style={styles.legalLink} onPress={() => openLink(PRIVACY_URL)}>privacy policy</Text>.
+            </Text>
+          </>
         )}
-      </TouchableOpacity>
-
-      <TouchableOpacity
-        style={styles.restoreButton}
-        onPress={restore}
-        disabled={loading}
-      >
-        <Text style={styles.restoreText}>Restore Purchase</Text>
-      </TouchableOpacity>
-
-      <Text style={styles.legalText}>
-        By purchasing, you agree to our{' '}
-        <Text style={styles.legalLink} onPress={() => openLink(TERMS_URL)}>
-          Terms of Use
-        </Text>
-        {' '}and{' '}
-        <Text style={styles.legalLink} onPress={() => openLink(PRIVACY_URL)}>
-          Privacy Policy
-        </Text>
-        . Payment will be charged to your account. This is a one-time
-        purchase, not a subscription.
-      </Text>
-
-      <TouchableOpacity
-        style={styles.backLink}
-        onPress={() => navigation.goBack()}
-      >
-        <Text style={styles.backLinkText}>Go Back</Text>
-      </TouchableOpacity>
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: Colors.background,
-    paddingHorizontal: 32,
-  },
-  mascot: {
-    width: 100,
-    height: 100,
-    marginBottom: 16,
-  },
-  premiumBadgeLarge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.primaryLight,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 999,
-    marginBottom: 16,
-  },
-  premiumBadgeLargeText: {
-    color: '#4A3D6B',
-    fontWeight: '700',
-    fontSize: 14,
-    letterSpacing: 0.5,
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: '700',
-    color: Colors.text,
-    marginBottom: 8,
-    textAlign: 'center',
-  },
-  subtitle: {
-    fontSize: 16,
-    color: Colors.textSecondary,
-    marginBottom: 32,
-    textAlign: 'center',
-  },
-  legalText: {
-    fontSize: 12,
-    color: Colors.textTertiary,
-    textAlign: 'center',
-    lineHeight: 18,
-    marginTop: 20,
-    paddingHorizontal: 8,
-  },
-  legalLink: {
-    color: Colors.primary,
-    textDecorationLine: 'underline',
-  },
-  features: {
-    alignSelf: 'stretch',
-    backgroundColor: Colors.surface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    padding: 20,
-    marginBottom: 32,
-  },
-  feature: {
-    fontSize: 16,
-    color: Colors.text,
-    paddingVertical: 8,
-  },
-  price: {
-    fontSize: 36,
-    fontWeight: '500',
-    color: Colors.text,
-    marginBottom: 16,
-  },
-  purchaseButton: {
-    backgroundColor: Colors.primary,
-    borderRadius: 24,
-    height: 52,
-    justifyContent: 'center',
-    width: '100%',
-    alignItems: 'center',
-  },
-  buttonDisabled: {
-    opacity: 0.6,
-  },
-  purchaseButtonText: {
-    color: Colors.white,
-    fontSize: 18,
-    fontWeight: '600',
-  },
-  restoreButton: {
-    marginTop: 16,
-    paddingVertical: 12,
-  },
-  restoreText: {
-    color: Colors.textSecondary,
-    fontSize: 14,
-  },
-  backLink: {
-    marginTop: 12,
-    paddingVertical: 12,
-  },
-  backLinkText: {
-    color: Colors.primary,
-    fontSize: 14,
-  },
-  backButton: {
-    backgroundColor: Colors.primary,
-    borderRadius: 24,
-    height: 52,
-    justifyContent: 'center',
-    paddingHorizontal: 32,
-    marginTop: 24,
-    alignItems: 'center',
-  },
-  backButtonText: {
-    color: Colors.white,
-    fontSize: 16,
-    fontWeight: '600',
-  },
+  container: { flex: 1, backgroundColor: Colors.background },
+  hero: { backgroundColor: Colors.primaryLight, alignItems: 'center', paddingHorizontal: GUTTER, paddingBottom: Space.lg },
+  close: { alignSelf: 'flex-start', marginLeft: -8 },
+  mascot: { width: 128, height: 128, marginTop: -Space.sm },
+  title: { ...Typography.pageTitle, color: Colors.onLavender, textAlign: 'center', marginTop: Space.sm },
+  subtitle: { ...Typography.body, color: Colors.onLavender, textAlign: 'center', marginTop: Space.xs, maxWidth: 300 },
+  content: { paddingHorizontal: GUTTER + 4, paddingTop: Space.xl },
+  benefit: { flexDirection: 'row', gap: 14, marginBottom: Space.xl },
+  benefitIcon: { width: 44, height: 44, borderRadius: Radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.primaryUltraLight },
+  benefitText: { flex: 1 },
+  benefitTitle: { ...Typography.cardTitle, fontSize: 18, lineHeight: 23 },
+  benefitDetail: { ...Typography.body, color: Colors.textSecondary },
+  buy: { marginTop: Space.md },
+  legal: { ...Typography.small, textAlign: 'center', marginTop: Space.sm },
+  legalLink: { color: Colors.primary, textDecorationLine: 'underline' },
 });

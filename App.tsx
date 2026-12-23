@@ -11,11 +11,19 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import * as Linking from 'expo-linking';
+import { useFonts } from 'expo-font';
+import { Fredoka_500Medium } from '@expo-google-fonts/fredoka/500Medium';
+import { Fredoka_600SemiBold } from '@expo-google-fonts/fredoka/600SemiBold';
+import { Figtree_400Regular } from '@expo-google-fonts/figtree/400Regular';
+import { Figtree_500Medium } from '@expo-google-fonts/figtree/500Medium';
+import { Figtree_600SemiBold } from '@expo-google-fonts/figtree/600SemiBold';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth, AuthProvider } from './src/hooks/useAuth';
 import { supabase } from './src/lib/supabase';
 import { PremiumProvider } from './src/hooks/usePremium';
 import { track } from './src/lib/analytics';
 import { Colors } from './src/constants/colors';
+import { Fonts, Typography } from './src/constants/typography';
 import SignInScreen from './src/screens/auth/SignInScreen';
 import SignUpScreen from './src/screens/auth/SignUpScreen';
 import AddPhotosScreen from './src/screens/projects/AddPhotosScreen';
@@ -53,56 +61,29 @@ type RootStackParamList = {
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tab = createBottomTabNavigator();
 
+const TAB_ICONS = { Journal: 'images', Stash: 'basket', Profile: 'person' } as const;
+
 function TabNavigator() {
+  const insets = useSafeAreaInsets();
   return (
     <Tab.Navigator
-      screenOptions={{
+      screenOptions={({ route }) => ({
         headerShown: false,
         tabBarActiveTintColor: Colors.primary,
         tabBarInactiveTintColor: Colors.textTertiary,
-        tabBarStyle: {
-          backgroundColor: Colors.surface,
-          borderTopColor: Colors.border,
-          borderTopWidth: 1,
+        tabBarLabelStyle: { fontFamily: Fonts.bodyBold, fontSize: 12, lineHeight: 16 },
+        tabBarIconStyle: { height: 26, flex: 0 },
+        tabBarItemStyle: { height: 52, paddingVertical: 2 },
+        tabBarStyle: { height: 60 + insets.bottom, paddingTop: 4, paddingBottom: insets.bottom, backgroundColor: Colors.surface, borderTopColor: Colors.border, borderTopWidth: 1 },
+        tabBarIcon: ({ focused, color }) => {
+          const icon = TAB_ICONS[route.name as keyof typeof TAB_ICONS];
+          return <Ionicons name={focused ? icon : `${icon}-outline`} size={24} color={color} />;
         },
-      }}
+      })}
     >
-      <Tab.Screen
-        name="Journal"
-        component={JournalScreen}
-        options={{
-          tabBarIcon: ({ focused, color, size }) => (
-            <View style={{ alignItems: 'center' }}>
-              <Ionicons name={focused ? 'book' : 'book-outline'} size={size} color={color} />
-              {focused && <View style={{ width: 6, height: 3, borderRadius: 1.5, backgroundColor: Colors.primary, marginTop: 4 }} />}
-            </View>
-          ),
-        }}
-      />
-      <Tab.Screen
-        name="Materials"
-        component={MaterialsScreen}
-        options={{
-          tabBarIcon: ({ focused, color, size }) => (
-            <View style={{ alignItems: 'center' }}>
-              <Ionicons name={focused ? 'heart' : 'heart-outline'} size={size} color={color} />
-              {focused && <View style={{ width: 6, height: 3, borderRadius: 1.5, backgroundColor: Colors.primary, marginTop: 4 }} />}
-            </View>
-          ),
-        }}
-      />
-      <Tab.Screen
-        name="Profile"
-        component={ProfileScreen}
-        options={{
-          tabBarIcon: ({ focused, color, size }) => (
-            <View style={{ alignItems: 'center' }}>
-              <Ionicons name={focused ? 'person' : 'person-outline'} size={size} color={color} />
-              {focused && <View style={{ width: 6, height: 3, borderRadius: 1.5, backgroundColor: Colors.primary, marginTop: 4 }} />}
-            </View>
-          ),
-        }}
-      />
+      <Tab.Screen name="Journal" component={JournalScreen} />
+      <Tab.Screen name="Stash" component={MaterialsScreen} />
+      <Tab.Screen name="Profile" component={ProfileScreen} />
     </Tab.Navigator>
   );
 }
@@ -118,6 +99,7 @@ export default function App() {
 function AppContent() {
   const { session, loading, isNewUser } = useAuth();
   const userId = session?.user.id;
+  const [fontsLoaded, fontError] = useFonts({ Fredoka_500Medium, Fredoka_600SemiBold, Figtree_400Regular, Figtree_500Medium, Figtree_600SemiBold });
 
   useEffect(() => {
     if (!loading && userId) track('app_open');
@@ -141,7 +123,8 @@ function AppContent() {
     return () => subscription.remove();
   }, []);
 
-  if (loading) {
+  // If a font can't load, carry on with the system font.
+  if (loading || (!fontsLoaded && !fontError)) {
     return (
       <View style={styles.loading}>
         <Image
@@ -202,13 +185,11 @@ const styles = StyleSheet.create({
     height: 180,
   },
   splashTitle: {
-    fontSize: 28,
-    fontWeight: '500',
-    color: Colors.text,
+    ...Typography.screenTitle,
     marginTop: 16,
   },
   splashTagline: {
-    fontSize: 15,
+    ...Typography.body,
     color: Colors.textSecondary,
     marginTop: 4,
   },

@@ -1,29 +1,33 @@
+// Lavender and cream are the brand; ink, rust and blush come from the red panda mascot.
 export const Colors = {
   // Backgrounds
-  background: '#FAF8F5',      // cream — app background
-  surface: '#FFFFFF',          // white — cards and surfaces
-  surfaceElevated: '#F5F2EE', // slightly darker cream — input backgrounds
+  background: '#FAF8F5',        // cream: every screen
+  surface: '#FFFFFF',           // sheets, inputs, grouped rows
+  surfaceElevated: '#F3EEE8',   // photo placeholders, quiet fills
 
   // Brand
-  primary: '#7C6B9E',          // dark purple — buttons, links, active states
-  primaryLight: '#C3B1E1',     // light lavender — badges, fills, accents
-  primaryUltraLight: '#EDE8F5', // very light lavender — selected states, subtle fills
+  primary: '#5F4B8B',           // plum: buttons, links, active states
+  primaryLight: '#C3B1E1',      // lavender: headers, big fills
+  primaryUltraLight: '#EEE8F7', // selected states, quiet buttons
+  onLavender: '#3D2E63',        // text on lavender
 
   // Text
-  text: '#2D2D2D',             // near black — primary text
-  textSecondary: '#6B6B6B',    // medium gray — secondary text
-  textTertiary: '#9E9E9E',     // light gray — hints, placeholders
+  text: '#33251F',              // the mascot's outline brown
+  textSecondary: '#6E5F58',
+  textTertiary: '#8A7B73',      // placeholders and hints; still readable on cream
 
-  // Borders
-  border: '#E2DDD8',           // warm gray — card borders
-  borderStrong: '#C8C2BB',     // stronger border — inputs on focus
+  // Lines
+  border: '#E6DED6',
+  borderStrong: '#CFC4BA',
 
-  // Semantic
-  success: '#5A9E7C',          // muted green — completed status
-  warning: '#C4795A',          // muted terracotta — in progress accent
-  error: '#C4574A',            // muted red — delete, errors
+  // Meaning
+  success: '#3F7A5A',
+  successLight: '#DDEFE4',
+  warning: '#A8502F',           // the mascot's rust, darkened for small text
+  warningLight: '#FBE6DB',
+  error: '#B23A36',
+  errorLight: '#FAE3E1',
 
-  // Aliases for backwards compatibility
   white: '#FFFFFF',
-  gray: '#9E9E9E',
+  gray: '#8A7B73',
 } as const;

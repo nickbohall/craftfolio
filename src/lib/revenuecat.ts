@@ -80,6 +80,16 @@ export async function getOfferings(): Promise<any> {
   return offerings.current;
 }
 
+/** The store's own localized price, e.g. "$14.99" or "14,99 €". Null if the store can't be reached. */
+export async function getPremiumPrice(): Promise<string | null> {
+  try {
+    const { current } = await Purchases.getOfferings();
+    return (current?.lifetime ?? current?.availablePackages[0])?.product.priceString ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function purchasePremium(): Promise<PurchaseOutcome> {
   // Verify correct user is identified before purchasing
   const customerInfoPre = await Purchases.getCustomerInfo();
