@@ -4,27 +4,27 @@ import { getMaterialBadgeColors, MATERIAL_TYPE_COLORS } from '../../lib/material
 describe('getMaterialBadgeColors', () => {
   it('returns correct colors for yarn', () => {
     const colors = getMaterialBadgeColors('yarn');
-    expect(colors).toEqual({ bg: '#E3F0FF', text: '#3B7DD8' });
+    expect(colors).toEqual({ bg: '#E3F0FF', text: '#2A62B0' });
   });
 
   it('returns correct colors for thread/floss', () => {
     const colors = getMaterialBadgeColors('thread/floss');
-    expect(colors).toEqual({ bg: '#FCEEF1', text: '#C75B7A' });
+    expect(colors).toEqual({ bg: '#FCEEF1', text: '#A83F60' });
   });
 
   it('returns correct colors for needle', () => {
     const colors = getMaterialBadgeColors('needle');
-    expect(colors).toEqual({ bg: '#FEF3E2', text: '#C4795A' });
+    expect(colors).toEqual({ bg: '#FEF3E2', text: '#94502F' });
   });
 
   it('returns correct colors for fabric', () => {
     const colors = getMaterialBadgeColors('fabric');
-    expect(colors).toEqual({ bg: '#E8F5E9', text: '#4A8C5C' });
+    expect(colors).toEqual({ bg: '#E8F5E9', text: '#35703F' });
   });
 
   it('returns correct colors for other', () => {
     const colors = getMaterialBadgeColors('other');
-    expect(colors).toEqual({ bg: '#F3EDF7', text: '#7C6B9E' });
+    expect(colors).toEqual({ bg: '#F3EDF7', text: '#66558A' });
   });
 
   it('returns fallback colors for unknown material type', () => {
