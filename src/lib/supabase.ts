@@ -201,6 +201,14 @@ const UNFINISHED_RESET = 'craftfolio-unfinished-reset';
 export const isResetUnfinished = async () => !!(await SecureStore.getItemAsync(UNFINISHED_RESET).catch(() => null));
 export const clearUnfinishedReset = () => SecureStore.deleteItemAsync(UNFINISHED_RESET).catch(() => {});
 
+/** At startup: signs out of a reset that never got its new password, even with no connection. */
+export async function endUnfinishedReset() {
+  await Promise.race([supabase.auth.signOut({ scope: 'local' }).catch(() => {}), new Promise((resolve) => setTimeout(resolve, 8_000))]);
+  // Without a connection signOut keeps the stored session, so remove it here.
+  await SecureStore.deleteItemAsync(SESSION_KEY).catch(() => {});
+  if (!(await hasStoredSession())) await clearUnfinishedReset();
+}
+
 export async function verifyPasswordCode(email: string, code: string) {
   await SecureStore.setItemAsync(UNFINISHED_RESET, '1').catch(() => {});
   const { error } = await supabase.auth.verifyOtp({ type: 'recovery', email: email.trim(), token: code });
@@ -244,12 +252,20 @@ const MAX_PHOTO_SIDE = 2000;
  * Always re-encode: library photos can be HEIC (most browsers can't show it) and carry the
  * location they were taken at, and these files are public.
  */
-async function toUploadableJpeg(uri: string): Promise<string> {
+async function reencode(uri: string): Promise<string> {
   const options = { compress: 0.85, format: SaveFormat.JPEG };
   const full = await manipulateAsync(uri, [], options);
   if (Math.max(full.width, full.height) <= MAX_PHOTO_SIDE) return full.uri;
   const resize = full.width >= full.height ? { width: MAX_PHOTO_SIDE } : { height: MAX_PHOTO_SIDE };
   return (await manipulateAsync(uri, [{ resize }], options)).uri;
+}
+
+// One at a time: a decoded photo takes 100 MB or more, and several at once can get the app killed.
+let encoding: Promise<unknown> = Promise.resolve();
+function toUploadableJpeg(uri: string): Promise<string> {
+  const mine = encoding.then(() => reencode(uri));
+  encoding = mine.catch(() => {});
+  return mine;
 }
 
 /** `name` makes trying again safe: the same photo keeps its address instead of being stored twice. */

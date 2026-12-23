@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Session, User } from '@supabase/supabase-js';
-import { clearUnfinishedReset, hasStoredSession, isResetUnfinished, supabase } from '../lib/supabase';
+import { clearUnfinishedReset, endUnfinishedReset, hasStoredSession, isResetUnfinished, supabase } from '../lib/supabase';
 import { generateSlug } from '../lib/slugUtils';
 import { cleanName } from '../lib/validation';
 
@@ -120,10 +120,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       else applyNoSession();
     }).data.subscription;
     (async () => {
-      if (await isResetUnfinished()) {
-        await withinPatience(supabase.auth.signOut({ scope: 'local' })).catch(() => {});
-        await clearUnfinishedReset();
-      }
+      if (await isResetUnfinished()) await endUnfinishedReset();
       if (stopped) return;
       const subscription = listen();
       unsubscribe = () => subscription.unsubscribe();

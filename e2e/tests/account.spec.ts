@@ -163,6 +163,11 @@ test('closing the app in the middle of a reset does not leave it signed in', asy
   await page.getByPlaceholder('At least 8 characters').fill(a.password);
   await button(page, 'Save new password').click();
   await expect(page.getByText('Choose a new password')).toBeVisible();
+  // Not even when it starts again without a connection.
+  await page.route('**/auth/v1/**', (r) => r.abort());
+  await page.reload();
+  await signedOut(page);
+  await page.unroute('**/auth/v1/**');
   await page.reload();
   await signedOut(page);
   // A normal sign-in afterwards sticks.
