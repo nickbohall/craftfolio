@@ -14,14 +14,14 @@ export const Colors = {
   // Text
   text: '#33251F',              // the mascot's outline brown
   textSecondary: '#6E5F58',
-  textTertiary: '#8A7B73',      // placeholders and hints; still readable on cream
+  textTertiary: '#75675F',      // placeholders and hints; still readable on cream
 
   // Lines
   border: '#E6DED6',
-  borderStrong: '#CFC4BA',
+  borderStrong: '#B5A89D',     // inputs
 
   // Meaning
-  success: '#3F7A5A',
+  success: '#35694D',
   successLight: '#DDEFE4',
   warning: '#A8502F',           // the mascot's rust, darkened for small text
   warningLight: '#FBE6DB',
@@ -29,5 +29,5 @@ export const Colors = {
   errorLight: '#FAE3E1',
 
   white: '#FFFFFF',
-  gray: '#8A7B73',
+  gray: '#75675F',
 } as const;

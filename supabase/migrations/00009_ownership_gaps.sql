@@ -20,7 +20,7 @@ alter table public.craft_types alter column created_by set default auth.uid();
 alter table public.craft_types drop constraint craft_types_name_key;
 alter table public.craft_types add constraint craft_types_name_owner_key unique nulls not distinct (name, created_by);
 alter table public.craft_types add constraint craft_types_name_ok
-  check (char_length(btrim(name)) between 1 and 40 and name !~ '[[:cntrl:]]') not valid;
+  check (char_length(btrim(name)) between 1 and 100 and name !~ '[[:cntrl:]]') not valid;
 
 revoke insert, update, delete on public.craft_types from anon, authenticated;
 grant insert (name, is_custom) on public.craft_types to authenticated;

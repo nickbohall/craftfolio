@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -170,7 +171,7 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
         if (error) throw error;
         createdId.current = data.id;
       }
-      if (projectId) await addMaterialToProject(projectId, createdId.current!, null);
+      if (projectId) await addMaterialToProject(Crypto.randomUUID(), projectId, createdId.current!, null);
       createdId.current = null;
       if (!bulk) return leave();
 
@@ -200,7 +201,7 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
     const amount = parseAmount(used);
     if (amount === undefined || amount === 0) return setUsedError(NUMBER_ERROR);
     const add = () => run('Could not add it.', async () => {
-      await addMaterialToProject(projectId, picked.id, quantityText(amount, usedUnit, picked.material_type));
+      await addMaterialToProject(Crypto.randomUUID(), projectId, picked.id, quantityText(amount, usedUnit, picked.material_type));
       leave();
     });
     const have = picked.quantity_in_stash ?? 0;

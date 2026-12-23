@@ -48,7 +48,8 @@ type RootStackParamList = {
   ProjectDetail: { projectId: string };
   EditProject: { projectId: string };
   EditPhotos: { projectId: string };
-  Upgrade: undefined;
+  Upgrade: { reason?: 'limit' } | undefined;
+  Person: { name: string };
   OnboardingWelcome: undefined;
   OnboardingSetName: undefined;
 };

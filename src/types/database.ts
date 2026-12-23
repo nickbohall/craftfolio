@@ -339,8 +339,9 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      use_material: { Args: { p_project: string; p_material: string; p_quantity?: string }; Returns: string }
-      set_material_use: { Args: { p_link: string; p_quantity: string }; Returns: { quantity_in_stash: number | null; stash_status: string }[] }
+      use_material: { Args: { p_project: string; p_material: string; p_quantity?: string; p_link?: string }; Returns: string }
+      delete_project: { Args: { p_project: string; p_return: boolean }; Returns: undefined }
+      set_material_use: { Args: { p_link: string; p_quantity: string }; Returns: { quantity_in_stash: number | null; stash_status: string; short: number }[] }
       remove_material_use: { Args: { p_link: string; p_return: boolean }; Returns: undefined }
     }
     Enums: {

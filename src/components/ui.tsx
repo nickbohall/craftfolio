@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../constants/colors';
 import { Fonts, GUTTER, Radius, Space, Typography } from '../constants/typography';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 type Children = { children?: React.ReactNode };
@@ -52,7 +53,7 @@ export function NavBar({ title, left, right }: { title?: string; left?: React.Re
   return (
     <View style={[styles.navBar, { paddingTop: Math.max(insets.top, 12) + 6 }]}>
       <View style={styles.navSide}>{left}</View>
-      <Text style={styles.navTitle} numberOfLines={1} accessibilityRole="header">{title}</Text>
+      <Text style={styles.navTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} accessibilityRole="header">{title}</Text>
       <View style={[styles.navSide, styles.navRight]}>{right}</View>
     </View>
   );
@@ -155,8 +156,18 @@ export const STATUS: Record<string, { label: string; tone: Tone }> = {
   not_started: { label: 'Not started', tone: 'quiet' },
   in_progress: { label: 'In progress', tone: 'warning' },
   completed: { label: 'Finished', tone: 'success' },
-  abandoned: { label: 'Set aside', tone: 'quiet' },
+  abandoned: { label: 'Paused', tone: 'quiet' },
 };
+
+/** The gift tag at journal-card size. The card's own label should say who it was for. */
+export function GiftTagSmall({ name, style }: { name: string; style?: StyleProp<ViewStyle> }) {
+  return (
+    <View style={[styles.smallTag, style]}>
+      <View style={styles.smallHole} />
+      <Text style={styles.smallName} numberOfLines={1}>For {name}</Text>
+    </View>
+  );
+}
 
 /** The signature: a paper gift tag on a string, saying who a project was made for. */
 export function GiftTag({ name, note, style }: { name: string; note?: string | null; style?: StyleProp<ViewStyle> }) {
@@ -185,14 +196,14 @@ export const Field = React.forwardRef<TextInput, FieldProps>(function Field({ la
       {!!label && <Text style={styles.fieldLabel}>{label}</Text>}
       <View style={[styles.inputBox, focused && styles.inputFocused, !!error && styles.inputError]}>
         <TextInput
-          ref={ref} accessibilityLabel={label ?? input.placeholder} placeholderTextColor={Colors.textTertiary} {...input}
+          ref={ref} accessibilityLabel={label ?? input.placeholder} accessibilityHint={error || hint} placeholderTextColor={Colors.textTertiary} {...input}
           onFocus={(e) => { setFocused(true); input.onFocus?.(e); }}
           onBlur={(e) => { setFocused(false); input.onBlur?.(e); }}
           style={[styles.input, input.multiline && styles.inputMultiline, style]}
         />
         {right}
       </View>
-      {error ? <Text style={styles.fieldError}>{error}</Text> : hint ? <Text style={styles.fieldHint}>{hint}</Text> : null}
+      {error ? <Text style={styles.fieldError} accessibilityRole="alert" accessibilityLiveRegion="polite">{error}</Text> : hint ? <Text style={styles.fieldHint}>{hint}</Text> : null}
     </View>
   );
 });
@@ -220,8 +231,9 @@ export function PickerField({ label, value, placeholder, onPress, onClear, conta
 /** Bottom sheet. Tapping outside, or the system back gesture, closes it. */
 export function Sheet({ visible, title, onClose, children, scroll = true }: { visible: boolean; title: string; onClose: () => void; scroll?: boolean } & Children) {
   const insets = useSafeAreaInsets();
+  const reduced = useReducedMotion();
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <Modal visible={visible} animationType={reduced ? 'fade' : 'slide'} transparent onRequestClose={onClose}>
       <KeyboardAvoidingView style={styles.sheetWrap} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Pressable style={styles.sheetBackdrop} onPress={onClose} accessibilityLabel="Close" />
         <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
@@ -312,9 +324,16 @@ const styles = StyleSheet.create({
   giftName: { fontFamily: Fonts.title, fontSize: 19, lineHeight: 24, color: Colors.onLavender },
   giftNote: { fontFamily: Fonts.bodyMedium, fontSize: 14, lineHeight: 19, color: Colors.onLavender },
 
+  smallTag: {
+    flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', maxWidth: '100%', minHeight: 26, gap: 6, paddingLeft: 7, paddingRight: 10, paddingVertical: 2,
+    backgroundColor: Colors.primaryLight, borderTopLeftRadius: 13, borderBottomLeftRadius: 13, borderTopRightRadius: 5, borderBottomRightRadius: 5,
+  },
+  smallHole: { width: 8, height: 8, borderRadius: 4, backgroundColor: Colors.background },
+  smallName: { fontFamily: Fonts.title, fontSize: 14, lineHeight: 19, color: Colors.onLavender, flexShrink: 1 },
+
   field: { marginBottom: Space.lg },
   fieldLabel: { ...Typography.label, marginBottom: 6 },
-  inputBox: { flexDirection: 'row', alignItems: 'center', minHeight: 50, borderRadius: Radius.md, borderWidth: 1.5, borderColor: Colors.border, backgroundColor: Colors.surface },
+  inputBox: { flexDirection: 'row', alignItems: 'center', minHeight: 50, borderRadius: Radius.md, borderWidth: 1.5, borderColor: Colors.borderStrong, backgroundColor: Colors.surface },
   inputFocused: { borderColor: Colors.primary },
   inputError: { borderColor: Colors.error },
   input: { flex: 1, minWidth: 0, fontFamily: Fonts.body, fontSize: 16, color: Colors.text, paddingHorizontal: 14, paddingVertical: 12 },

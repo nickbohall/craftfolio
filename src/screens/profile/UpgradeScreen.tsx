@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Image, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../../constants/colors';
@@ -15,11 +15,13 @@ const TERMS_URL = 'https://getcraftfolio.com/terms';
 const PRIVACY_URL = 'https://getcraftfolio.com/privacy';
 
 const BENEFITS = [
-  { icon: 'images', title: 'Every project you make', text: `Free keeps ${FREE_PROJECT_LIMIT}. Pro keeps them all.` },
+  { icon: 'images', title: 'Every project you make', text: `Your first ${FREE_PROJECT_LIMIT} are free and stay yours. Pro lets you add as many as you like.` },
   { icon: 'scan', title: 'Label scanning', text: 'Photograph a yarn band or floss label and the details fill themselves in.' },
 ] as const;
 
-export default function UpgradeScreen({ navigation }: any) {
+/** Opened with `reason: 'limit'` when someone taps + with their free projects used up. */
+export default function UpgradeScreen({ navigation, route }: any) {
+  const atLimit = route.params?.reason === 'limit';
   const { isPremium, loading, purchase, restore } = usePremium();
   const [price, setPrice] = useState(FALLBACK_PRICE);
   const insets = useSafeAreaInsets();
@@ -38,7 +40,7 @@ export default function UpgradeScreen({ navigation }: any) {
           <IconButton icon="close" label="Close" onPress={() => navigation.goBack()} color={Colors.onLavender} size={26} style={styles.close} />
           <Image source={mascotHappy} style={styles.mascot} resizeMode="contain" />
           <Text style={styles.title} accessibilityRole="header">
-            {isPremium ? 'You have Craftfolio Pro' : 'Keep everything you make'}
+            {isPremium ? 'You have Craftfolio Pro' : atLimit ? `You’ve filled your ${FREE_PROJECT_LIMIT} free projects` : 'Keep everything you make'}
           </Text>
           <Text style={styles.subtitle}>
             {isPremium ? 'Thank you for supporting a small app.' : 'Pay once. It’s yours for good, with no subscription.'}
@@ -47,7 +49,7 @@ export default function UpgradeScreen({ navigation }: any) {
         <ScallopEdge />
 
         <View style={styles.content}>
-          {BENEFITS.map((b) => (
+          {!isPremium && BENEFITS.map((b) => (
             <View key={b.title} style={styles.benefit}>
               <View style={styles.benefitIcon}><Ionicons name={b.icon} size={22} color={Colors.primary} /></View>
               <View style={styles.benefitText}>
@@ -58,13 +60,16 @@ export default function UpgradeScreen({ navigation }: any) {
           ))}
 
           {isPremium ? (
-            <Button label="Done" onPress={() => navigation.goBack()} style={styles.buy} />
+            <Button
+              label={atLimit ? 'Add your project' : 'Done'} style={styles.buy}
+              onPress={() => (atLimit ? navigation.replace('AddPhotos') : navigation.goBack())}
+            />
           ) : (
             <>
               <Button label={`Get Pro for ${price}`} onPress={purchase} loading={loading} style={styles.buy} />
               <Button label="Restore purchase" kind="link" onPress={restore} disabled={loading} />
               <Text style={styles.legal}>
-                One-time purchase, charged to your store account. See the{' '}
+                One-time purchase, charged to your {Platform.OS === 'ios' ? 'Apple Account' : 'Google Play account'}. See the{' '}
                 <Text style={styles.legalLink} onPress={() => openLink(TERMS_URL)}>terms</Text> and{' '}
                 <Text style={styles.legalLink} onPress={() => openLink(PRIVACY_URL)}>privacy policy</Text>.
               </Text>

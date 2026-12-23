@@ -25,13 +25,17 @@ export async function shareProject(projectId: string, isPublic: boolean): Promis
     if (!(await confirmMakePublic())) return false;
     const { data, error } = await supabase.from('projects').update({ is_shareable: true }).eq('id', projectId).select('id');
     if (error || !data?.length) {
-      Alert.alert('Could not share', 'Check your connection and try again.');
-      return false;
+      // The change may have gone through with only the reply lost, so look before saying it is still private.
+      const now = await supabase.from('projects').select('is_shareable').eq('id', projectId).maybeSingle();
+      Alert.alert('Couldn’t share', now.error
+        ? 'Check your connection. This project may already be public; open Edit to check.'
+        : 'Check your connection and try again.');
+      return now.data?.is_shareable ?? isPublic;
     }
   }
   const url = `${SITE}/p/${projectId}`;
   track('project_shared');
-  await Share.share({ message: `Check out what I made: ${url}`, url }).catch(() => {});
+  await Share.share({ message: `Look what I made: ${url}`, url }).catch(() => {});
   return true;
 }
 
@@ -40,7 +44,7 @@ export async function sharePortfolio(userId: string, slug: string | null) {
   const { count, error } = await supabase
     .from('projects').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('is_shareable', true);
   if (error) {
-    Alert.alert('Could not share', 'Check your connection and try again.');
+    Alert.alert('Couldn’t share', 'Check your connection and try again.');
     return;
   }
   if (!count) {

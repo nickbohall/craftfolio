@@ -1,13 +1,16 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleProp, StyleSheet, View, ViewStyle, useWindowDimensions } from 'react-native';
 import { Colors } from '../constants/colors';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 import { GUTTER, Radius, Space } from '../constants/typography';
 
 const CARD_GAP = 14;
 
 function PulseBox({ style }: { style: StyleProp<ViewStyle> }) {
   const opacity = useRef(new Animated.Value(0.5)).current;
+  const reduced = useReducedMotion();
   useEffect(() => {
+    if (reduced) return;
     const anim = Animated.loop(
       Animated.sequence([
         Animated.timing(opacity, { toValue: 1, duration: 800, useNativeDriver: true }),
@@ -16,7 +19,7 @@ function PulseBox({ style }: { style: StyleProp<ViewStyle> }) {
     );
     anim.start();
     return () => anim.stop();
-  }, []);
+  }, [reduced]);
   return <Animated.View style={[styles.box, style, { opacity }]} />;
 }
 
