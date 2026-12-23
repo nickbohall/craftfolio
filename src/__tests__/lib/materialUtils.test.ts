@@ -1,14 +1,14 @@
-import { getMaterialDetail, getMaterialDisplayName, groupByType, matchesSearch, normalizeScan } from '../../lib/materialUtils';
-import { blankForm, buildMaterial, formFields, formFromRecord, withAmount, withScan, withStatus, withType } from '../../components/materials/form';
+import { getMaterialDetail, getMaterialDisplayName, groupByType, matchesSearch, materialLabel, normalizeScan } from '../../lib/materialUtils';
+import { blankForm, buildMaterial, formFields, formFromRecord, stockBeforeUse, usedText, withAmount, withScan, withStatus, withType } from '../../components/materials/form';
 import { getVisibleFields } from '../../lib/validation';
 
 jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 
 describe('getMaterialDisplayName', () => {
   // Brand + name combinations
-  it('returns "Brand — Name" when both are set', () => {
+  it('returns "Brand Name" when both are set', () => {
     expect(getMaterialDisplayName({ brand: 'Cascade', name: '220 Superwash' }))
-      .toBe('Cascade — 220 Superwash');
+      .toBe('Cascade 220 Superwash');
   });
 
   it('returns brand only when name is null', () => {
@@ -29,7 +29,7 @@ describe('getMaterialDisplayName', () => {
         needle_type: 'Circular',
         needle_material: 'bamboo',
         needle_size_mm: 4.0,
-      })).toBe('Bamboo Circular — 4mm');
+      })).toBe('Bamboo circular needle, 4 mm');
     });
 
     it('returns type + size when material is not set', () => {
@@ -37,7 +37,7 @@ describe('getMaterialDisplayName', () => {
         material_type: 'needle',
         needle_type: 'DPN',
         needle_size_mm: 3.5,
-      })).toBe('DPN — 3.5mm');
+      })).toBe('Double-pointed needles, 3.5 mm');
     });
 
     it('returns material + type when size is not set', () => {
@@ -45,14 +45,14 @@ describe('getMaterialDisplayName', () => {
         material_type: 'needle',
         needle_type: 'Straight',
         needle_material: 'metal',
-      })).toBe('Metal Straight');
+      })).toBe('Metal straight needles');
     });
 
     it('returns capitalized needle_type when only type is set', () => {
       expect(getMaterialDisplayName({
         material_type: 'needle',
         needle_type: 'Interchangeable',
-      })).toBe('Interchangeable');
+      })).toBe('Interchangeable needles');
     });
 
     it('falls back to "Needle" when needle_type is null', () => {
@@ -71,7 +71,7 @@ describe('getMaterialDisplayName', () => {
       expect(getMaterialDisplayName({
         material_type: 'hook',
         needle_size_mm: 5.0,
-      })).toBe('Hook — 5mm');
+      })).toBe('Hook, 5 mm');
     });
   });
 
@@ -107,12 +107,26 @@ describe('getMaterialDisplayName', () => {
       material_type: 'needle',
       needle_type: 'Circular',
       needle_size_mm: 4.0,
-    })).toBe('ChiaoGoo — Red Lace');
+    })).toBe('ChiaoGoo Red Lace');
   });
 
   it('handles empty strings as falsy', () => {
     expect(getMaterialDisplayName({ brand: '', name: '' })).toBe('Material');
   });
+});
+
+describe('materialLabel', () => {
+  const dmc = { material_type: 'thread/floss', brand: 'DMC', color_code: '336', color_name: 'Navy' };
+  it.each([
+    [dmc, 'DMC 336, Navy'],
+    [{ ...dmc, name: 'Perlé 5' }, 'DMC 336, Navy, Perlé 5'],
+    [{ ...dmc, brand: null }, 'Floss 336, Navy'],
+    [{ ...dmc, color_code: null }, 'DMC, Navy'],
+    [{ material_type: 'yarn', brand: 'Malabrigo', name: 'Rios', color_name: 'Teal Feather' }, 'Malabrigo Rios, Teal Feather'],
+    [{ material_type: 'yarn', brand: 'Malabrigo', name: 'Malabrigo Rios', color_name: 'Teal', color_code: '412' }, 'Malabrigo Rios, Teal, 412'],
+    [{ material_type: 'needle', brand: 'ChiaoGoo', needle_type: 'circular', needle_size_mm: 4, needle_size_us: 'US 6' }, 'ChiaoGoo, circular needle, 4 mm, US 6'],
+    [{ material_type: 'other', notes: 'Glass beads\nfrom the market' }, 'Something else, Glass beads'],
+  ])('%j', (m, label) => expect(materialLabel(m)).toBe(label));
 });
 
 describe('lists and search', () => {
@@ -123,7 +137,7 @@ describe('lists and search', () => {
     expect(matchesSearch(floss, 'dmc 498')).toBe(false);
   });
   it('shows colour and code, and never a needle size on yarn', () => {
-    expect(getMaterialDetail(floss)).toBe('Christmas Red, 321');
+    expect(getMaterialDetail(floss)).toBe('Christmas Red');
     expect(getMaterialDetail({ material_type: 'yarn', yarn_weight: 'DK (3)', needle_size_mm: 5, needle_size_us: 'US 8' })).toBe('DK (3)');
   });
   it('groups hooks with needles and untyped rows with other', () => {
@@ -168,13 +182,39 @@ describe('material form', () => {
     expect(withType(withType(saved, 'fabric', saved), 'yarn', saved)).toEqual(saved);
   });
   it.each([['2,5', 2.5], ['1,100', 1100]])('reads %s', (amount, n) => {
-    expect(buildMaterial({ ...blankForm(true), material_type: 'yarn', amount }, null)).toMatchObject({ errors: {}, values: { quantity_in_stash: n, stash_unit: 'skeins' } });
+    expect(buildMaterial({ ...blankForm(true), material_type: 'yarn', brand: 'Rios', amount }, null)).toMatchObject({ errors: {}, values: { quantity_in_stash: n, stash_unit: 'skeins' } });
   });
   it.each(['', '0', 'abc', '-5', '9'.repeat(30)])('refuses %p for a new stash item', (amount) => {
-    expect(buildMaterial({ ...blankForm(true), material_type: 'yarn', amount }, null).errors.amount).toBeTruthy();
+    expect(buildMaterial({ ...blankForm(true), material_type: 'yarn', brand: 'Rios', amount }, null).errors.amount).toBeTruthy();
   });
   it('needs no amount for needles', () => {
-    expect(buildMaterial({ ...blankForm(true), material_type: 'needle' }, null)).toMatchObject({ errors: {}, values: { quantity_in_stash: 1, stash_unit: null } });
+    expect(buildMaterial({ ...blankForm(true), material_type: 'needle', needle_size_mm: '4' }, null)).toMatchObject({ errors: {}, values: { quantity_in_stash: 1, stash_unit: null } });
+  });
+  it('refuses a blank material', () => {
+    const blank = (changes: object) => buildMaterial({ ...blankForm(false), material_type: 'yarn', ...changes }, null).errors.blank;
+    expect(blank({})).toBe('Add a brand or color so you can recognize it.');
+    expect(blank({ brand: '  ', yarn_weight: 'DK (3)' })).toBeTruthy();
+    expect(blank({ needle_size_us: 'US 7' })).toBeTruthy(); // not on a yarn form
+    expect(blank({ color_code: '336' })).toBeUndefined();
+    expect(blank({ material_type: 'other', notes: 'beads' })).toBeUndefined();
+    expect(blank({ material_type: 'needle', needle_material: 'wood' })).toBe('Add a size, kind or brand so you can recognize it.');
+    expect(blank({ material_type: 'needle', needle_type: 'straight' })).toBeUndefined();
+  });
+  it('saves what is left plus what was used, so the project can take it out again', () => {
+    const { errors, values } = buildMaterial({ ...blankForm(true), material_type: 'yarn', brand: 'Rios', amount: '0', weight_per_skein_grams: '100' }, null, true);
+    expect(errors).toEqual({});
+    expect(stockBeforeUse(values, 2, 'skeins')).toEqual({ quantity_in_stash: 2, stash_status: 'in_stash' });
+    expect(stockBeforeUse(values, 100.5, 'grams')).toEqual({ quantity_in_stash: 1.01, stash_status: 'in_stash' }); // as Postgres rounds 1.005
+    expect(stockBeforeUse(values, 50, 'yards')).toEqual({ quantity_in_stash: 0, stash_status: 'used_up' }); // no yardage: the stash won't change
+    expect(stockBeforeUse(values, null, 'skeins')).toEqual({});
+    expect(stockBeforeUse({ ...values, quantity_in_stash: null }, 2, 'skeins')).toEqual({});
+    expect(buildMaterial({ ...blankForm(true), material_type: 'yarn', brand: 'Rios' }, null, true).errors.amount).toBe('Enter how much is left, or 0.');
+  });
+  it('says the unit of an amount used when no stash does', () => {
+    expect(usedText(2, 'skeins', { material_type: 'yarn', stash_unit: 'skeins' })).toBe('2');
+    expect(usedText(1, 'skeins', { material_type: 'thread/floss', stash_unit: null })).toBe('1 skein');
+    expect(usedText(150, 'grams', { material_type: 'yarn', stash_unit: null })).toBe('150 grams');
+    expect(usedText(null, 'skeins', { material_type: 'yarn', stash_unit: null })).toBeNull();
   });
   it('keeps 0 and used up together', () => {
     expect(withAmount(saved, '0').status).toBe('used_up');

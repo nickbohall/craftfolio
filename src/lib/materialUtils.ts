@@ -6,6 +6,7 @@ type MaterialLike = {
   material_type?: string | null;
   color_name?: string | null;
   color_code?: string | null;
+  collection?: string | null;
   dye_lot?: string | null;
   fiber_content?: string | null;
   yarn_weight?: string | null;
@@ -13,6 +14,7 @@ type MaterialLike = {
   needle_material?: string | null;
   needle_size_mm?: number | null;
   needle_size_us?: string | null;
+  notes?: string | null;
 };
 
 /** The types people choose from. Rows saved as "hook" or "resin" belong with needles and other. */
@@ -21,7 +23,7 @@ export const MATERIAL_TYPES: { value: MaterialType; label: string; plural: strin
   { value: 'thread/floss', label: 'Thread or floss', plural: 'Thread and floss' },
   { value: 'needle', label: 'Needle or hook', plural: 'Needles and hooks' },
   { value: 'fabric', label: 'Fabric', plural: 'Fabric' },
-  { value: 'other', label: 'Resin or other', plural: 'Resin and other' },
+  { value: 'other', label: 'Something else', plural: 'Everything else' },
 ];
 
 export const YARN_WEIGHTS: YarnWeight[] = [
@@ -57,37 +59,55 @@ function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-export function getMaterialDisplayName(material: MaterialLike): string {
-  if (material.brand && material.name) return `${material.brand} — ${material.name}`;
-  if (material.brand) return material.brand;
-  if (material.name) return material.name;
+const NEEDLE_NAMES: Record<string, string> = {
+  straight: 'straight needles', circular: 'circular needle', dpn: 'double-pointed needles', interchangeable: 'interchangeable needles', 'crochet hook': 'crochet hook',
+};
+const TYPE_NAMES: Record<string, string> = { yarn: 'Yarn', 'thread/floss': 'Floss', fabric: 'Fabric', resin: 'Resin', needle: 'Needle', hook: 'Hook', other: 'Something else' };
 
-  const type = material.material_type;
-  if (type === 'needle' || type === 'hook') {
-    const needleType = material.needle_type ?? capitalize(type);
-    const mat = material.needle_material ? `${capitalize(material.needle_material)} ` : '';
-    const size = material.needle_size_mm ? ` — ${material.needle_size_mm}mm` : '';
-    return capitalize(`${mat}${needleType}${size}`);
-  }
+const needleKind = (m: MaterialLike) => (m.needle_type ? NEEDLE_NAMES[m.needle_type.toLowerCase()] ?? m.needle_type : '');
+const needleSize = (m: MaterialLike) => (m.needle_size_mm ? `${Number(m.needle_size_mm)} mm` : '');
 
-  if (type) return capitalize(type);
-  return 'Material';
+/** "Malabrigo Rios", without saying the brand twice when the name already has it. */
+function brandAndName({ brand, name }: MaterialLike): string {
+  if (brand && name?.toLowerCase().startsWith(brand.toLowerCase())) return name;
+  return [brand, name].filter(Boolean).join(' ');
 }
 
-/** The quiet second line: colour and code, or whatever else tells two rows apart. */
-export function getMaterialDetail(m: MaterialLike): string {
-  if (typeGroup(m.material_type) === 'needle') {
-    const spec = m.brand || m.name ? [m.needle_size_mm && `${m.needle_size_mm}mm`, m.needle_type] : [];
-    return [...spec, m.needle_size_us].filter(Boolean).join(', ');
+/** What to call a material. Floss goes by its number: "DMC 336". */
+export function getMaterialDisplayName(material: MaterialLike): string {
+  const group = typeGroup(material.material_type);
+  if (group === 'thread/floss' && material.color_code) return `${material.brand || material.name || 'Floss'} ${material.color_code}`;
+  const named = brandAndName(material);
+  if (named) return named;
+  if (group === 'needle') {
+    const kind = [material.needle_material, needleKind(material) || TYPE_NAMES[material.material_type!].toLowerCase()].filter(Boolean).join(' ');
+    return [capitalize(kind), needleSize(material)].filter(Boolean).join(', ');
   }
-  return [m.color_name, m.color_code].filter(Boolean).join(', ') || m.yarn_weight || m.fiber_content || '';
+  return TYPE_NAMES[material.material_type ?? ''] ?? 'Material';
+}
+
+/** The quiet second line: the colour, or whatever else tells two rows apart. It never repeats the name. */
+export function getMaterialDetail(m: MaterialLike): string {
+  const group = typeGroup(m.material_type);
+  let parts: (string | null | undefined)[];
+  if (group === 'needle') parts = [...(m.brand || m.name ? [needleKind(m), needleSize(m)] : []), m.needle_size_us];
+  else if (group === 'thread/floss' && m.color_code) parts = [m.color_name, m.brand && m.name];
+  else parts = [m.color_name, m.color_code];
+  const detail = parts.filter(Boolean).join(', ');
+  if (detail || group === 'needle') return detail;
+  return m.yarn_weight || m.fiber_content || m.collection || (m.dye_lot ? `Dye lot ${m.dye_lot}` : '') || (m.notes ?? '').trim().split('\n')[0].slice(0, 60);
+}
+
+/** One phrase that says exactly which material: "DMC 336, Navy", "Malabrigo Rios, Teal Feather". For messages and screen readers. */
+export function materialLabel(m: MaterialLike): string {
+  return [getMaterialDisplayName(m), getMaterialDetail(m)].filter(Boolean).join(', ');
 }
 
 /** Every word typed must appear somewhere in the material, so "dmc 321" finds DMC 321. */
 export function matchesSearch(m: MaterialLike, query: string): boolean {
   const type = MATERIAL_TYPES.find((t) => t.value === typeGroup(m.material_type))?.plural;
   const text = [
-    getMaterialDisplayName(m), type, m.color_name, m.color_code, m.dye_lot, m.fiber_content, m.yarn_weight, m.needle_type, m.needle_size_us,
+    materialLabel(m), type, m.brand, m.name, m.color_name, m.color_code, m.collection, m.dye_lot, m.notes, m.fiber_content, m.yarn_weight, m.needle_type, m.needle_size_us,
     m.needle_size_mm && `${m.needle_size_mm}mm`,
   ].filter(Boolean).join(' ').toLowerCase();
   return query.toLowerCase().split(/\s+/).every((word) => text.includes(word));

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Crypto from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
@@ -8,10 +8,10 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Button, EmptyState, IconButton, NavAction, NavBar, OptionRow, PickerField, Sheet, Tag } from '../../components/ui';
 import { MaterialFields } from '../../components/materials/MaterialFields';
 import { MaterialPicker } from '../../components/materials/MaterialPicker';
-import type { PickerSource } from '../../components/materials/MaterialPicker';
+import { MaterialSwatch } from '../../components/materials/MaterialSwatch';
 import { StashFields, SwitchRow } from '../../components/materials/StashAmount';
-import { UseMaterial } from '../../components/materials/UseMaterial';
-import { NUMBER_ERROR, blankForm, buildMaterial, formFields, formFromRecord, withScan, withType } from '../../components/materials/form';
+import { UseMaterial, UsedAmount } from '../../components/materials/UseMaterial';
+import { NUMBER_ERROR, blankForm, buildMaterial, formFields, formFromRecord, stockBeforeUse, usedText, withScan, withType } from '../../components/materials/form';
 import type { FieldKey, FormErrors, MaterialForm, MaterialRecord } from '../../components/materials/form';
 import { readLabel, takeLabelPhoto } from '../../components/materials/scanLabel';
 import { Colors } from '../../constants/colors';
@@ -20,11 +20,11 @@ import { useAuth } from '../../hooks/useAuth';
 import { usePremium } from '../../hooks/usePremium';
 import { useUnsavedChanges } from '../../hooks/useUnsavedChanges';
 import { parseAmount } from '../../lib/forms';
-import { getMaterialBadgeColors } from '../../lib/materialColors';
-import { MATERIAL_TYPES, typeGroup } from '../../lib/materialUtils';
-import { addMaterialToProject, formatAmount, isCounted, quantityText, toStashUnit } from '../../lib/stash';
+import { MATERIAL_TYPES, materialLabel, typeGroup } from '../../lib/materialUtils';
+import { addMaterialToProject, formatAmount, isCounted, removeMaterialUse, setMaterialUse, toStashUnit } from '../../lib/stash';
 import type { UsageUnit } from '../../lib/stash';
 import { supabase } from '../../lib/supabase';
+import { isNeedleType } from '../../lib/validation';
 import type { MaterialType } from '../../types/database';
 
 type RootStackParamList = {
@@ -34,6 +34,46 @@ type RootStackParamList = {
 type Props = NativeStackScreenProps<RootStackParamList, 'AddMaterial'>;
 
 const OFFLINE = 'Check your connection and try again.';
+
+/**
+ * One go at saving something. Its ids are made here and kept until it succeeds, so trying again after a lost reply
+ * finds what the first try saved instead of adding it twice.
+ */
+type Attempt = {
+  materialId: string; linkId: string;
+  /** The new material as last sent, with what is left of it. Set once it may exist. */
+  sent: Record<string, unknown> | null;
+  /** The project link may exist. */
+  linkSent: boolean;
+};
+const newAttempt = (): Attempt => ({ materialId: Crypto.randomUUID(), linkId: Crypto.randomUUID(), sent: null, linkSent: false });
+
+const formLabel = (f: MaterialForm) => materialLabel({ ...f, needle_size_mm: parseAmount(f.needle_size_mm) || null });
+
+/** Saves a new material under its id, or updates it if an earlier try got through. */
+async function writeMaterial(id: string, userId: string, row: Record<string, unknown>) {
+  const { error } = await supabase.from('materials').insert({ ...row, id, user_id: userId } as any);
+  if (!error) return;
+  if (error.code !== '23505') throw error;
+  const { error: failed } = await supabase.from('materials').update(row as any).eq('id', id);
+  if (failed) throw failed;
+}
+
+/** Tidies up after a try that failed and was given up on: it may have been saved in part. Best effort, nobody is waiting. */
+async function abandon({ materialId, linkId, sent, linkSent }: Attempt, projectId: string) {
+  try {
+    if (linkSent) await removeMaterialUse(linkId, !sent);
+    if (!sent) return;
+    if (projectId && sent.quantity_in_stash != null) {
+      // They wanted it in the stash, so it stays, with the amount they said is left.
+      await supabase.from('materials').update({ quantity_in_stash: sent.quantity_in_stash, stash_status: sent.stash_status } as any).eq('id', materialId);
+    } else {
+      await supabase.from('materials').delete().eq('id', materialId);
+    }
+  } catch {
+    // Still offline. It stays under All, where it can be deleted.
+  }
+}
 
 /**
  * Three jobs, depending on where it was opened from:
@@ -46,6 +86,7 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
   const { user } = useAuth();
   const { isPremium, whenReady } = usePremium();
   const insets = useSafeAreaInsets();
+  const { width, fontScale } = useWindowDimensions();
 
   const [form, setForm] = useState<MaterialForm>(() => blankForm(toStash));
   // What the form looked like when it was last loaded or saved; anything else is an unsaved change.
@@ -65,17 +106,23 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
 
   const [bulk, setBulk] = useState(false);
   const [bulkSaved, setBulkSaved] = useState<{ name: string; count: number } | null>(null);
-  // Set when the material was saved but not yet added to the project, so trying again doesn't make a second one.
-  const createdId = useRef<string | null>(null);
+  // One for the form and one for a material picked from the saved ones. Leaving with either unfinished tidies it up.
+  const making = useRef<Attempt>(null as unknown as Attempt);
+  making.current ??= newAttempt();
+  const using = useRef<Attempt>(null as unknown as Attempt);
+  using.current ??= newAttempt();
+  useEffect(() => () => {
+    abandon(making.current, projectId);
+    abandon(using.current, projectId);
+  }, [projectId]);
 
-  const [picker, setPicker] = useState<PickerSource | null>(null);
-  const [lastPicker, setLastPicker] = useState<PickerSource>('stash');
+  const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<MaterialRecord | null>(null);
   const [used, setUsed] = useState('');
   const [usedUnit, setUsedUnit] = useState<UsageUnit>('skeins');
   const [usedError, setUsedError] = useState<string | null>(null);
 
-  const dirty = load === 'ready' && (!!picked || JSON.stringify(form) !== JSON.stringify(baseline));
+  const dirty = load === 'ready' && (!!picked || !!used.trim() || JSON.stringify(form) !== JSON.stringify(baseline));
   const allowNavigation = useUnsavedChanges(dirty, saving);
 
   const fetchMaterial = useCallback(async () => {
@@ -112,13 +159,20 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
     navigation.goBack();
   }
 
+  const type = MATERIAL_TYPES.find((t) => form.material_type && t.value === typeGroup(form.material_type));
+  const several = bulk && !isNeedleType(form.material_type);
+  /** The material being edited, as it was saved. */
+  const name = formLabel(baseline);
+
   function setField(key: FieldKey, value: string) {
     setForm((f) => ({ ...f, [key]: value }));
     setErrors((e) => ({ ...e, [key]: undefined }));
+    setMessage(null);
   }
   function setStash(next: MaterialForm) {
     setForm(next);
     setErrors((e) => ({ ...e, amount: undefined }));
+    setMessage(null);
   }
   function chooseType(type: MaterialType) {
     setForm((f) => withType(f, type, saved));
@@ -149,47 +203,52 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
 
   async function save() {
     if (!user || !form.material_type) return;
-    const { errors: found, values } = buildMaterial(form, saved);
+    const { errors: found, values } = buildMaterial(form, saved, !!projectId);
+    const amount = projectId && !editing && !isNeedleType(form.material_type) ? parseAmount(used) : null;
+    const badAmount = amount === undefined || amount === 0;
     setErrors(found);
-    if (Object.keys(found).length > 0) {
+    setUsedError(badAmount ? NUMBER_ERROR : null);
+    if (Object.keys(found).length > 0 || badAmount) {
       if (formFields(form).more.some((key) => found[key])) setShowMore(true);
-      setMessage('Check the fields marked in red.');
+      setMessage(found.blank ?? 'Check the fields marked in red.');
       return;
     }
-    await run('Could not save.', async () => {
+    await run('Couldn’t save.', async () => {
       if (materialId) {
         const { error } = await supabase.from('materials').update(values as any).eq('id', materialId);
         if (error) throw error;
         return leave();
       }
-      const row = { ...values, is_favorited: favorite } as any;
-      if (createdId.current) {
-        const { error } = await supabase.from('materials').update(row).eq('id', createdId.current);
-        if (error) throw error;
-      } else {
-        const { data, error } = await supabase.from('materials').insert({ ...row, user_id: user.id }).select('id').single();
-        if (error) throw error;
-        createdId.current = data.id;
+      const attempt = making.current;
+      // If an earlier try got as far as the project, undo that first: the stock below is what there was before any was used.
+      if (attempt.linkSent) await removeMaterialUse(attempt.linkId, false);
+      attempt.linkSent = false;
+      attempt.sent = values;
+      await writeMaterial(attempt.materialId, user.id, { ...values, ...stockBeforeUse(values, amount, usedUnit), is_favorited: favorite });
+      if (projectId) {
+        attempt.linkSent = true;
+        const text = usedText(amount, usedUnit, { material_type: form.material_type, stash_unit: values.stash_unit as string | null });
+        await addMaterialToProject(attempt.linkId, projectId, attempt.materialId, text);
       }
-      if (projectId) await addMaterialToProject(Crypto.randomUUID(), projectId, createdId.current!, null);
-      createdId.current = null;
-      if (!bulk) return leave();
+      making.current = newAttempt();
+      if (!several) return leave();
 
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setUsed('');
       const next = { ...form, color_name: '', color_code: '', dye_lot: '', collection: '' };
       setForm(next);
       setBaseline(next);
       setScanned(false);
-      setBulkSaved((b) => ({ name: [form.color_name, form.color_code].map((s) => s.trim()).filter(Boolean).join(', '), count: (b?.count ?? 0) + 1 }));
+      const color = [form.color_code, form.color_name].map((s) => s.trim());
+      if (type?.value !== 'thread/floss') color.reverse();
+      setBulkSaved((b) => ({ name: color.filter(Boolean).join(' ') || formLabel(form), count: (b?.count ?? 0) + 1 }));
     });
   }
 
-  function openPicker(source: PickerSource) {
-    setLastPicker(source);
-    setPicker(source);
-  }
-  function pick(m: MaterialRecord) {
-    setPicker(null);
+  function pick(m: MaterialRecord | null) {
+    abandon(using.current, projectId);
+    using.current = newAttempt();
+    setPicking(!m);
     setPicked(m);
     setUsed('');
     setUsedUnit('skeins');
@@ -200,8 +259,15 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
     if (!picked) return;
     const amount = parseAmount(used);
     if (amount === undefined || amount === 0) return setUsedError(NUMBER_ERROR);
-    const add = () => run('Could not add it.', async () => {
-      await addMaterialToProject(Crypto.randomUUID(), projectId, picked.id, quantityText(amount, usedUnit, picked.material_type));
+    const add = () => run('Couldn’t add it.', async () => {
+      const attempt = using.current;
+      const again = attempt.linkSent;
+      const text = usedText(amount, usedUnit, picked);
+      attempt.linkSent = true;
+      await addMaterialToProject(attempt.linkId, projectId, picked.id, text);
+      // An earlier try may have got through with a different amount.
+      if (again) await setMaterialUse(attempt.linkId, text);
+      using.current = newAttempt();
       leave();
     });
     const have = picked.quantity_in_stash ?? 0;
@@ -217,21 +283,40 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     if (materialId) {
       const { error } = await supabase.from('materials').update({ is_favorited: !favorite }).eq('id', materialId);
-      if (error) return Alert.alert('Could not update favorites', OFFLINE);
+      if (error) return Alert.alert('Couldn’t update favorites', OFFLINE);
     }
     setFavorite(!favorite);
   }
 
+  function confirmUnstash() {
+    Alert.alert('Remove from stash?', `We’ll stop counting ${name}. You can still find it under All, and projects keep what they used.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove', style: 'destructive',
+        onPress: () => run('Couldn’t remove it from your stash.', async () => {
+          const { error } = await supabase.from('materials').update({ quantity_in_stash: null, stash_unit: null, stash_status: 'in_stash' }).eq('id', materialId!);
+          if (error) throw error;
+          if (!dirty) return leave();
+          // Other changes are still waiting to be saved, so stay.
+          const gone = { inStash: false, amount: '', unit: null, status: 'in_stash' as const };
+          setForm((f) => ({ ...f, ...gone }));
+          setBaseline((b) => ({ ...b, ...gone }));
+        }),
+      },
+    ]);
+  }
+
   async function confirmDelete() {
     const { data, error } = await supabase.from('project_materials').select('project_id').eq('material_id', materialId!);
-    if (error) return Alert.alert('Could not delete', OFFLINE);
-    const projects = new Set(data.map((row) => row.project_id)).size;
-    const warning = projects === 0 ? '' : ` It will also be removed from ${projects === 1 ? '1 project that uses it' : `${projects} projects that use it`}.`;
-    Alert.alert('Delete this material?', `This can’t be undone.${warning}`, [
+    if (error) return Alert.alert('Couldn’t delete it', OFFLINE);
+    const count = new Set(data.map((row) => row.project_id)).size;
+    const places = [baseline.inStash && 'your stash', count > 0 && (count === 1 ? 'the project that uses it' : `the ${count} projects that use it`)].filter(Boolean).join(' and ');
+    const justHere = projectId && count > 0 ? ' To take it off this project only, go back and remove it there.' : '';
+    Alert.alert(`Delete ${name}?`, `${places ? `It will be gone from ${places}. ` : ''}This can’t be undone.${justHere}`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete', style: 'destructive',
-        onPress: () => run('Could not delete.', async () => {
+        onPress: () => run('Couldn’t delete it.', async () => {
           // Its project links go with it (on delete cascade).
           const { error: failed } = await supabase.from('materials').delete().eq('id', materialId!);
           if (failed) throw failed;
@@ -243,14 +328,15 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
 
   const { main, more } = formFields(form);
   const ready = load === 'ready';
-  const title = editing ? 'Edit material' : toStash ? 'Add to stash' : 'Add material';
-  const type = MATERIAL_TYPES.find((t) => form.material_type && t.value === typeGroup(form.material_type));
+  const title = editing ? 'Edit material' : toStash ? 'Add to stash' : 'Add what you used';
+  // The longest title needs room between the two sides of the bar; otherwise it goes at the top of the page.
+  const titleBelow = !editing && !toStash && width < 350 * fontScale;
 
   return (
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <NavBar
-        title={title}
-        left={<NavAction label="Cancel" onPress={() => navigation.goBack()} />}
+        title={titleBelow ? undefined : title}
+        left={<NavAction label={bulkSaved && !dirty ? 'Done' : 'Cancel'} onPress={() => navigation.goBack()} />}
         right={ready && !picked && (
           <IconButton
             icon={favorite ? 'heart' : 'heart-outline'} color={favorite ? Colors.warning : Colors.textSecondary}
@@ -264,11 +350,12 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
       )}
       {ready && (
         <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + Space.xxl }]} keyboardShouldPersistTaps="handled">
+          {titleBelow && <Text style={styles.title} accessibilityRole="header">{title}</Text>}
           {picked ? (
             <>
               <UseMaterial
                 material={picked} amount={used} unit={usedUnit} error={usedError} onUnit={setUsedUnit}
-                onAmount={(v) => { setUsed(v); setUsedError(null); }} onChange={() => { setPicked(null); setMessage(null); openPicker(lastPicker); }}
+                onAmount={(v) => { setUsed(v); setUsedError(null); }} onChange={() => pick(null)}
               />
               {message && <Text style={styles.message}>{message}</Text>}
               <Button label="Add to project" onPress={saveUse} loading={saving} />
@@ -285,10 +372,11 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
               </TouchableOpacity>
 
               {!editing && !toStash && (
-                <View style={styles.shortcuts}>
-                  <Shortcut icon="basket-outline" label="Add from stash" onPress={() => openPicker('stash')} />
-                  <Shortcut icon="heart-outline" label="Pick from favorites" onPress={() => openPicker('favorites')} />
-                </View>
+                <TouchableOpacity style={styles.saved} onPress={() => setPicking(true)} accessibilityRole="button" accessibilityLabel="Choose one I’ve saved">
+                  <Ionicons name="basket-outline" size={22} color={Colors.primary} />
+                  <Text style={styles.savedText}>Choose one I’ve saved</Text>
+                  <Ionicons name="chevron-forward" size={18} color={Colors.textTertiary} />
+                </TouchableOpacity>
               )}
 
               {editing ? (
@@ -304,7 +392,7 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
                           key={t.value} style={[styles.type, active && styles.typeActive]} onPress={() => chooseType(t.value)} activeOpacity={0.7}
                           accessibilityRole="button" accessibilityLabel={t.label} accessibilityState={{ selected: active }}
                         >
-                          <View style={[styles.dot, { backgroundColor: getMaterialBadgeColors(t.value).text }]} />
+                          <MaterialSwatch material={{ material_type: t.value }} color={Colors.primaryLight} />
                           <Text style={[styles.typeText, active && styles.typeTextActive]}>{t.label}</Text>
                         </TouchableOpacity>
                       );
@@ -316,7 +404,13 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
               {type && (
                 <>
                   <MaterialFields keys={main} form={form} errors={errors} onChange={setField} />
-                  <StashFields form={form} error={errors.amount} onChange={setStash} optional={!toStash} editing={editing} />
+                  {!editing && !toStash && (
+                    <UsedAmount
+                      type={type.value} stashUnit={form.unit} amount={used} unit={usedUnit} error={usedError}
+                      onAmount={(v) => { setUsed(v); setUsedError(null); setMessage(null); }} onUnit={setUsedUnit}
+                    />
+                  )}
+                  <StashFields form={form} error={errors.amount} onChange={setStash} optional={!toStash && !saved?.inStash} editing={editing} left={!editing && !toStash} />
 
                   {more.length > 0 && (
                     <TouchableOpacity
@@ -328,23 +422,28 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
                   )}
                   {showMore && <MaterialFields keys={more} form={form} errors={errors} onChange={setField} />}
 
-                  {!editing && <SwitchRow label="Add several colors" hint="Stay here after saving, ready for the next color" value={bulk} onChange={setBulk} />}
-                  {bulkSaved && bulk && (
+                  {!editing && !isNeedleType(form.material_type) && <SwitchRow label="Add several colors" hint="Stay here after saving, ready for the next color" value={bulk} onChange={setBulk} />}
+                  {bulkSaved && several && (
                     <View style={styles.bulkSaved} accessibilityLiveRegion="polite">
                       <Ionicons name="checkmark-circle" size={20} color={Colors.success} />
                       <Text style={styles.bulkSavedText}>
-                        Saved{bulkSaved.name ? ` ${bulkSaved.name}` : ''}. {bulkSaved.count} added so far.
+                        {bulkSaved.name} saved. {bulkSaved.count} {bulkSaved.count === 1 ? 'color' : 'colors'} so far.
                       </Text>
                     </View>
                   )}
                   {message && <Text style={styles.message}>{message}</Text>}
                   <Button
-                    label={editing ? 'Save changes' : bulk ? 'Save and add another' : toStash ? 'Add to stash' : 'Add to project'}
+                    label={editing ? 'Save changes' : several ? 'Save and add another' : toStash ? 'Add to stash' : 'Add to project'}
                     onPress={save} loading={saving} disabled={scanning}
                   />
                 </>
               )}
-              {editing && <Button label="Delete material" kind="danger" onPress={confirmDelete} disabled={saving} style={styles.delete} />}
+              {editing && (
+                <View style={styles.last}>
+                  {saved?.inStash && <Button label="Remove from stash" kind="link" onPress={confirmUnstash} disabled={saving} />}
+                  <Button label="Delete material" kind="danger" onPress={confirmDelete} disabled={saving} />
+                </View>
+              )}
             </>
           )}
         </ScrollView>
@@ -353,18 +452,8 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
       <Sheet visible={choosingType} title="Type" onClose={() => setChoosingType(false)}>
         {MATERIAL_TYPES.map((t) => <OptionRow key={t.value} label={t.label} selected={t === type} onPress={() => chooseType(t.value)} />)}
       </Sheet>
-      <MaterialPicker source={picker} userId={user?.id} onClose={() => setPicker(null)} onPick={pick} />
+      <MaterialPicker visible={picking} userId={user?.id} onClose={() => setPicking(false)} onPick={pick} />
     </KeyboardAvoidingView>
-  );
-}
-
-function Shortcut({ icon, label, onPress }: { icon: 'basket-outline' | 'heart-outline'; label: string; onPress: () => void }) {
-  return (
-    <TouchableOpacity style={styles.shortcut} onPress={onPress} accessibilityRole="button" accessibilityLabel={label}>
-      <Ionicons name={icon} size={21} color={Colors.primary} />
-      <Text style={styles.shortcutText}>{label}</Text>
-      <Ionicons name="chevron-forward" size={18} color={Colors.textTertiary} />
-    </TouchableOpacity>
   );
 }
 
@@ -378,17 +467,19 @@ const styles = StyleSheet.create({
   scanTitle: { ...Typography.button, color: Colors.onLavender },
   scanText: { ...Typography.cardSubtitle, color: Colors.onLavender },
   pro: { alignSelf: 'center' },
-  shortcuts: { marginTop: -Space.sm, marginBottom: Space.sm },
-  shortcut: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: Space.md, paddingHorizontal: Space.xs, borderBottomWidth: 1, borderBottomColor: Colors.border },
-  shortcutText: { ...Typography.body, fontFamily: Fonts.bodyMedium, flex: 1 },
+  title: { ...Typography.pageTitle, marginBottom: Space.lg },
+  saved: {
+    minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: Space.md, marginTop: -Space.sm, marginBottom: Space.sm, paddingHorizontal: Space.xs,
+    borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  savedText: { ...Typography.body, fontFamily: Fonts.bodyMedium, flex: 1 },
   question: { ...Typography.sectionTitle, marginTop: Space.sm, marginBottom: Space.md },
-  types: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: Space.xl },
+  types: { flexDirection: 'row', flexWrap: 'wrap', gap: Space.sm, marginBottom: Space.xl },
   type: {
-    minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 16, borderRadius: Radius.pill, borderWidth: 1.5,
+    minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 9, paddingRight: 12, borderRadius: Radius.pill, borderWidth: 1.5,
     borderColor: Colors.border, backgroundColor: Colors.surface,
   },
   typeActive: { borderColor: Colors.primary, backgroundColor: Colors.primaryUltraLight },
-  dot: { width: 14, height: 14, borderRadius: 7 },
   typeText: { fontFamily: Fonts.titleMedium, fontSize: 16, color: Colors.text },
   typeTextActive: { color: Colors.primary },
   more: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: Space.sm },
@@ -396,5 +487,5 @@ const styles = StyleSheet.create({
   bulkSaved: { flexDirection: 'row', alignItems: 'center', gap: Space.sm, marginBottom: Space.md },
   bulkSavedText: { ...Typography.body, color: Colors.success, flex: 1 },
   message: { ...Typography.body, color: Colors.error, marginBottom: Space.md },
-  delete: { marginTop: Space.md },
+  last: { marginTop: Space.md, gap: Space.xs },
 });

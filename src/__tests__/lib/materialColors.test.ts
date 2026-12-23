@@ -1,5 +1,5 @@
 import { Colors } from '../../constants/colors';
-import { getMaterialBadgeColors, MATERIAL_TYPE_COLORS } from '../../lib/materialColors';
+import { colorFromName, getMaterialBadgeColors, MATERIAL_TYPE_COLORS } from '../../lib/materialColors';
 
 describe('getMaterialBadgeColors', () => {
   it('returns correct colors for yarn', () => {
@@ -46,5 +46,19 @@ describe('MATERIAL_TYPE_COLORS', () => {
       expect(MATERIAL_TYPE_COLORS[type].bg).toMatch(/^#[0-9A-Fa-f]{6}$/);
       expect(MATERIAL_TYPE_COLORS[type].text).toMatch(/^#[0-9A-Fa-f]{6}$/);
     }
+  });
+});
+
+describe('colorFromName', () => {
+  it('finds the colour a name says', () => {
+    expect(colorFromName('Navy')).toBe(colorFromName('navy blue'));
+    expect(colorFromName('Christmas Red')).toBe(colorFromName('RED'));
+    expect(colorFromName('Off-White')).toBe(colorFromName('Cream'));
+    expect(colorFromName('Olive Green')).not.toBe(colorFromName('Green'));
+    expect(colorFromName('Dark Red')).toMatch(/^#[0-9A-F]{6}$/);
+    expect(colorFromName('Dark Red')).not.toBe(colorFromName('Red'));
+  });
+  it.each([null, '', '321', 'Dragonfly', 'Blackberry', 'constructor', 'Red/White', 'black and gold', 'Rainbow red'])('does not guess for %p', (name) => {
+    expect(colorFromName(name)).toBeNull();
   });
 });

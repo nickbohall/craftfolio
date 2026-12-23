@@ -10,15 +10,15 @@ import { withAmount, withStatus } from './form';
 import type { MaterialForm } from './form';
 
 /** "How much do you have?", with skeins or cards for floss. */
-export function StashAmount({ type, amount, unit, error, onAmount, onUnit, autoFocus }: {
-  type: MaterialType | null; amount: string; unit: string | null; error?: string | null; onAmount: (v: string) => void; onUnit: (v: string) => void; autoFocus?: boolean;
+export function StashAmount({ type, amount, unit, error, onAmount, onUnit, autoFocus, label = 'How much do you have?' }: {
+  type: MaterialType | null; amount: string; unit: string | null; error?: string | null; onAmount: (v: string) => void; onUnit: (v: string) => void; autoFocus?: boolean; label?: string;
 }) {
   const shown = unit ?? getDefaultStashUnit(type);
   const choose = type === 'thread/floss';
   return (
     <>
       <Field
-        label="How much do you have?" value={amount} onChangeText={onAmount} error={error} placeholder="2" keyboardType="decimal-pad" autoFocus={autoFocus}
+        label={label} value={amount} onChangeText={onAmount} error={error} placeholder="2" keyboardType="decimal-pad" autoFocus={autoFocus}
         right={!choose && !!shown && <Text style={styles.unit}>{shown}</Text>} containerStyle={choose && styles.tight}
       />
       {choose && (
@@ -43,9 +43,9 @@ export function SwitchRow({ label, hint, value, onChange }: { label: string; hin
   );
 }
 
-/** The stash part of the material form. `optional` adds the switch; `editing` adds the status. */
-export function StashFields({ form, error, onChange, optional, editing }: {
-  form: MaterialForm; error?: string; onChange: (next: MaterialForm) => void; optional?: boolean; editing?: boolean;
+/** The stash part of the material form. `optional` adds the switch; `editing` adds the status; `left` asks what remains after a project used some. */
+export function StashFields({ form, error, onChange, optional, editing, left }: {
+  form: MaterialForm; error?: string; onChange: (next: MaterialForm) => void; optional?: boolean; editing?: boolean; left?: boolean;
 }) {
   return (
     <View style={styles.section}>
@@ -57,7 +57,7 @@ export function StashFields({ form, error, onChange, optional, editing }: {
       )}
       {form.inStash && !isNeedleType(form.material_type) && (
         <StashAmount
-          type={form.material_type} amount={form.amount} unit={form.unit} error={error}
+          type={form.material_type} amount={form.amount} unit={form.unit} error={error} label={left ? 'How much is left?' : undefined}
           onAmount={(v) => onChange(withAmount(form, v))} onUnit={(unit) => onChange({ ...form, unit })}
         />
       )}
