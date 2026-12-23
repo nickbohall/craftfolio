@@ -162,14 +162,15 @@ export default function EditPhotosScreen({ route, navigation }: Props) {
 
     // 1. Delete removed photos from DB and storage
     for (const removed of removedIds) {
-      await supabase.from('project_photos').delete().eq('id', removed.id);
+      const { error } = await supabase.from('project_photos').delete().eq('id', removed.id);
       const path = extractStoragePath(removed.storage_url);
-      if (path) {
+      if (path && !error) {
         await supabase.storage.from('project-photos').remove([path]);
       }
     }
 
     // 2. Process current photos list
+    let failedUploads = 0;
     for (let i = 0; i < photos.length; i++) {
       const item = photos[i];
       const isCover = i === 0;
@@ -191,12 +192,18 @@ export default function EditPhotosScreen({ route, navigation }: Props) {
             sort_order: i,
           });
         } catch {
-          // Skip failed uploads silently
+          failedUploads += 1;
         }
       }
     }
 
     setSaving(false);
+    if (failedUploads > 0) {
+      Alert.alert(
+        failedUploads === 1 ? "One photo wasn't added" : `${failedUploads} photos weren't added`,
+        'Photos must be under 10 MB. Check your connection and try again.',
+      );
+    }
     navigation.goBack();
   }
 

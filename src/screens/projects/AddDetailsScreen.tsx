@@ -191,6 +191,8 @@ export default function AddDetailsScreen({ route, navigation }: Props) {
           photos.map((uri) => uploadProjectPhoto(uri, user.id))
         );
       } catch (uploadErr: any) {
+        // Undo the half-saved project so saving again doesn't create a duplicate.
+        await supabase.from('projects').delete().eq('id', project.id);
         setError(uploadErr?.message ?? 'Failed to upload photos');
         setSaving(false);
         return;
@@ -208,6 +210,7 @@ export default function AddDetailsScreen({ route, navigation }: Props) {
         .insert(photoRows);
 
       if (photosError) {
+        await supabase.from('projects').delete().eq('id', project.id);
         setError(photosError.message);
         setSaving(false);
         return;

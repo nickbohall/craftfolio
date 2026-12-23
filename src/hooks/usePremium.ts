@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { Alert } from 'react-native';
 import {
+  initializePurchases,
   checkPremiumStatus,
   purchasePremium,
   restorePurchases,
@@ -8,6 +9,11 @@ import {
 import { supabase } from '../lib/supabase';
 import { track } from '../lib/analytics';
 import { useAuth } from './useAuth';
+
+/** Asks the server to confirm the purchase and record it. Retried on the next app start. */
+async function syncPremium(): Promise<void> {
+  await supabase.functions.invoke('sync-premium', { body: {} }).catch(() => {});
+}
 
 type PremiumContextType = {
   isPremium: boolean;
@@ -50,9 +56,11 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
         if (!cancelled) setIsPremium(dbPaid);
 
         // Either source unlocks premium. The client can't write is_paid; the server sets it
-        // after checking the purchase with RevenueCat (see scan-material-label).
+        // after checking the purchase with RevenueCat (see the sync-premium function).
         let rcPaid = false;
         try {
+          // The purchase SDK must be configured for this user before it can answer.
+          await initializePurchases(user.id);
           rcPaid = await checkPremiumStatus();
         } catch (e: any) {
           if (__DEV__) console.log('[Premium] checkPremiumStatus failed:', e?.message ?? e);
@@ -60,6 +68,7 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
         if (__DEV__) console.log('[Premium] RC hasPremium:', rcPaid, '| DB is_paid:', dbPaid, '| resolved isPremium:', dbPaid || rcPaid);
 
         if (rcPaid && !cancelled) setIsPremium(true);
+        if (rcPaid && !dbPaid) await syncPremium();
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -77,6 +86,7 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
       if (result === 'success') {
         setIsPremium(true);
         track('purchase_completed');
+        await syncPremium();
       } else if (result === 'pending') {
         Alert.alert(
           'Payment processing',
@@ -99,6 +109,7 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
       const result = await restorePurchases();
       if (result === 'success') {
         setIsPremium(true);
+        await syncPremium();
         Alert.alert('Restored', 'Your premium access has been restored.');
       } else if (result === 'pending') {
         Alert.alert(

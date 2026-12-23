@@ -79,7 +79,7 @@ Seed with ~30 common crafts. Allow custom entry that saves back to this table.
 - avatar_url
 - created_at
 - portfolio_slug (unique — used for share URLs e.g. getcraftfolio.com/u/hannah)
-- is_paid (bool, default false) — flipped by RevenueCat webhook on purchase
+- is_paid (bool, default false) — set only by the `sync-premium` Edge Function (called by the app and RevenueCat's webhook)
 
 ### projects
 - id (uuid, PK)

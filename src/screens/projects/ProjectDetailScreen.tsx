@@ -193,9 +193,12 @@ export default function ProjectDetailScreen() {
             const paths = (project?.project_photos ?? [])
               .map((photo) => extractStoragePath(photo.storage_url))
               .filter((path): path is string => path !== null);
-            await supabase.from('project_materials').delete().eq('project_id', projectId);
-            await supabase.from('project_photos').delete().eq('project_id', projectId);
-            await supabase.from('projects').delete().eq('id', projectId);
+            // Photo and material rows are removed with the project (on delete cascade).
+            const { error } = await supabase.from('projects').delete().eq('id', projectId);
+            if (error) {
+              Alert.alert('Could not delete project', 'Please check your connection and try again.');
+              return;
+            }
             if (paths.length > 0) {
               await supabase.storage.from('project-photos').remove(paths);
             }

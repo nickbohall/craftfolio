@@ -1,18 +1,21 @@
 -- Lock down public.users. Compatible with the v1.0.0 app already on the App Store, which only
 -- writes id/email/display_name/portfolio_slug and ignores the result of its is_paid update.
 
--- 1. Clients can no longer set is_paid. Only the service role (edge functions) can.
+-- 1. Clients may only write their own profile fields. is_paid stays writable until 00008.
 revoke all on public.users from anon, authenticated;
 grant select on public.users to authenticated;
 grant insert (id, email, display_name, avatar_url, portfolio_slug) on public.users to authenticated;
-grant update (display_name, avatar_url, portfolio_slug) on public.users to authenticated;
+grant update (display_name, avatar_url, portfolio_slug, is_paid) on public.users to authenticated;
 
 -- 2. Public portfolio lookups (made by the website as anon) no longer expose email or is_paid.
---    Signed-in users only ever see their own row.
+--    Only people who have shared a project are visible. Signed-in users only see their own row.
 grant select (id, display_name, avatar_url, portfolio_slug) on public.users to anon;
 drop policy if exists "users_select_public" on public.users;
 create policy "users_select_public" on public.users
-  for select to anon using (portfolio_slug is not null);
+  for select to anon using (
+    portfolio_slug is not null
+    and exists (select 1 from public.projects p where p.user_id = users.id and p.is_shareable)
+  );
 
 -- 3. Daily cap on AI label scans, counted server-side.
 create table if not exists public.scan_usage (
