@@ -16,7 +16,7 @@ import { MATERIAL_TYPES, materialLabel, typeGroup } from '../../lib/materialUtil
 import { supabase, uploadProjectPhoto } from '../../lib/supabase';
 
 type RootStackParamList = {
-  Tabs: { screen: 'Journal' } | undefined;
+  Tabs: { screen: 'Journal'; params?: { added: string } } | undefined;
   AddPhotos: undefined;
   AddDetails: { photos: string[] };
   AddMaterial: { projectId: string };
@@ -26,7 +26,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'AddDetails'>;
 const NOT_SAVED = 'Everything you typed is still here. Check your connection and try again.';
 const MAYBE_SAVED = {
   title: 'Your project may have been saved',
-  text: 'The connection dropped before we could check. Everything you typed is still here: tap Save to try again, or cancel and look in your journal.',
+  text: 'The connection dropped before we could check. Everything you typed is still here: tap Save to try again. If you discard it, we’ll remove the project.',
 };
 
 export default function AddDetailsScreen({ route, navigation }: Props) {
@@ -38,6 +38,8 @@ export default function AddDetailsScreen({ route, navigation }: Props) {
   const done = useRef<SavedProject | null>(null);
   /** An earlier try may still be on the server. */
   const leftover = useRef(false);
+  /** Photos to leave out of the next try, because they wouldn't upload and that was fine. */
+  const leaveOut = useRef<string[]>([]);
 
   /** Takes a try back. The photo files go only once the project is surely gone, never from under it. */
   const undo = useCallback(async (userId: string) => {
@@ -66,26 +68,34 @@ export default function AddDetailsScreen({ route, navigation }: Props) {
     if (!user) return 'You’re signed out. Sign in and try again.';
     if (leftover.current && !(await undo(user.id))) return MAYBE_SAVED;
 
-    const uploads = await Promise.allSettled(photos.map((p) => uploadProjectPhoto(p.uri, user.id, p.id)));
+    const using = photos.filter((p) => !leaveOut.current.includes(p.id));
+    leaveOut.current = [];
+    const uploads = await Promise.allSettled(using.map((p) => uploadProjectPhoto(p.uri, user.id, p.id)));
     const urls = uploads.flatMap((u) => (u.status === 'fulfilled' ? [u.value] : []));
-    if (urls.length < photos.length) {
+    if (urls.length < using.length) {
       await removeNamedPhotoFiles(user.id, photos.map((p) => p.id));
-      return 'Some photos didn’t upload. Photos must be under 10 MB. Check your connection and try again.';
+      const failed = photos.filter((p) => !using.includes(p) || uploads[using.indexOf(p)].status === 'rejected').map((p) => p.id);
+      const all = failed.length === photos.length;
+      return {
+        title: photos.length === 1 ? 'Your photo didn’t upload' : all ? 'Your photos didn’t upload' : `${failed.length} of ${photos.length} photos didn’t upload`,
+        text: 'Check your connection and try again. Photos must be under 10 MB. You can also save now and add photos later.',
+        instead: { label: all ? 'Save without photos' : 'Save without them', prepare: () => { leaveOut.current = failed; } },
+      };
     }
 
     // An error without a code means the server's answer never came, not that it said no.
     let { error } = await supabase.from('projects').insert({ id: projectId, user_id: user.id, ...row });
     if (error && !error.code && (await readBack())) error = null;
-    if (!error && photos.length) {
+    if (!error && using.length) {
       ({ error } = await supabase.from('project_photos').insert(
-        photos.map((p, i) => ({ id: p.id, project_id: projectId, storage_url: urls[i], is_cover: i === 0, sort_order: i })),
+        using.map((p, i) => ({ id: p.id, project_id: projectId, storage_url: urls[i], is_cover: i === 0, sort_order: i })),
       ));
       // The rows are added all together, so one that is already there means they all are.
-      if (error?.code === '23505' || (error && !error.code && (await readBack())?.project_photos.length === photos.length)) error = null;
+      if (error?.code === '23505' || (error && !error.code && (await readBack())?.project_photos.length === using.length)) error = null;
     }
     if (error) return (await undo(user.id)) ? NOT_SAVED : MAYBE_SAVED;
 
-    done.current = { title: row.title, madeFor: row.made_for, cover: photos[0]?.uri ?? null };
+    done.current = { title: row.title, madeFor: row.made_for, cover: using[0]?.uri ?? null };
     return null;
   }
 
@@ -131,7 +141,7 @@ function SavedStep({ project, projectId, navigation }: { project: SavedProject; 
   }, [projectId]));
 
   const addMaterial = () => navigation.navigate('AddMaterial', { projectId });
-  const toJournal = () => navigation.popTo('Tabs', { screen: 'Journal' });
+  const toJournal = () => navigation.popTo('Tabs', { screen: 'Journal', params: { added: projectId } });
   const note = failed ? 'The list of what you used didn’t load. Anything you added is saved with your project.' : null;
   if (!materials.length) return <SavedMoment project={project} note={note} onAddMaterials={addMaterial} onDone={toJournal} />;
 

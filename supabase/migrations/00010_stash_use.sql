@@ -39,7 +39,7 @@ returns table (quantity_in_stash numeric, stash_status text, short numeric)
 language plpgsql set search_path = '' as $$
 declare
   link public.project_materials; m public.materials;
-  old_amount numeric; before numeric; exempt numeric; wanted numeric; taken numeric := 0; missing numeric := 0;
+  old_amount numeric; before numeric; exempt numeric; wanted numeric := 0; taken numeric := 0; missing numeric := 0;
 begin
   select * into link from public.project_materials where id = p_link for update;
   if not found then raise exception 'not found' using errcode = 'P0002'; end if;
@@ -50,7 +50,8 @@ begin
     before := coalesce(link.stash_deducted, case when m.quantity_in_stash > 0 then old_amount else 0 end);
     if m.quantity_in_stash is not null and coalesce(m.material_type, '') not in ('needle', 'hook') then
       exempt := case when link.stash_deducted is null then old_amount - before else coalesce(link.stash_exempt, old_amount) end;
-      wanted := greatest(public.stash_amount(p_quantity, m) - exempt, 0);
+      -- What the stash couldn't cover back then isn't collected now: it may have been restocked and counted since.
+      wanted := least(greatest(public.stash_amount(p_quantity, m) - exempt, 0), before + greatest(public.stash_amount(p_quantity, m) - old_amount, 0));
       taken := least(wanted, m.quantity_in_stash + before);
       missing := wanted - taken;
     end if;

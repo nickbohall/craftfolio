@@ -119,7 +119,7 @@ test('create a project from photos to materials, through failures', async ({ pag
   // One upload fails: nothing is left behind, and leaving still asks first.
   const uploadsWork = await fail(page, '**/storage/v1/object/project-photos/**', ['POST'], (n) => n === 2);
   await button(page, 'Save project').click();
-  await answer(page, 'Your project wasn’t saved', 'OK');
+  await answer(page, '1 of 3 photos didn’t upload', 'Not now');
   expect([await projects(page, a.id), await files(page, a.id)]).toEqual([[], 0]);
   await uploadsWork();
   // Then the photo rows fail.
@@ -282,7 +282,7 @@ test('create: when a try can’t be checked or undone, it says so and keeps the 
   const state = async () => [(await projects(page, a.id)).length, (await photoRows(page, a.id)).length, await files(page, a.id)];
   for (let i = 0; i < 2; i++) {
     await button(page, 'Save project').click();
-    await expect(native(page, 'Your project may have been saved')).toContainText('look in your journal', { timeout: 15_000 });
+    await expect(native(page, 'Your project may have been saved')).toContainText('If you discard it, we’ll remove the project', { timeout: 15_000 });
     await answer(page, 'Your project may have been saved', 'OK');
     expect(await state()).toEqual([1, 2, 2]);
   }
@@ -325,7 +325,7 @@ test('create: an upload whose reply was lost isn’t stored twice', async ({ pag
   await field(page, 'Title').fill('Up');
   await loseReply(page, '**/storage/v1/object/project-photos/**', 'POST');
   await button(page, 'Save project').click();
-  await answer(page, 'Your project wasn’t saved', 'OK');
+  await answer(page, '1 of 2 photos didn’t upload', 'Not now');
   expect([await projects(page, a.id), await files(page, a.id)]).toEqual([[], 0]);
   await button(page, 'Save project').click();
   await saved(page);

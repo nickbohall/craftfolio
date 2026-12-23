@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { Colors } from '../../constants/colors';
 import { Space, Typography } from '../../constants/typography';
@@ -16,6 +16,8 @@ export function CraftField({ value, onChange }: { value: Craft | null; onChange:
   const [custom, setCustom] = useState('');
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Changes whenever the list closes, so a slow "add your own" can't replace what was picked since.
+  const visit = useRef(0);
 
   const load = useCallback(async (): Promise<NamedCraft[] | null> => {
     setFailed(false);
@@ -31,6 +33,7 @@ export function CraftField({ value, onChange }: { value: Craft | null; onChange:
     close();
   }
   function close() {
+    visit.current++;
     setOpen(false);
     setCustom('');
     setError(null);
@@ -39,6 +42,7 @@ export function CraftField({ value, onChange }: { value: Craft | null; onChange:
   async function addCustom() {
     const name = custom.trim();
     if (!name || adding) return;
+    const mine = visit.current;
     setAdding(true);
     setError(null);
     // Without the list we can't tell whether this craft already exists.
@@ -52,6 +56,7 @@ export function CraftField({ value, onChange }: { value: Craft | null; onChange:
       craft = data ?? (problem?.code === '23505' ? (await load())?.find((c) => c.name.toLowerCase() === name.toLowerCase()) : null);
     }
     setAdding(false);
+    if (visit.current !== mine) return;
     if (!craft) {
       setError('That craft wasn’t added. Check your connection and try again.');
       return;

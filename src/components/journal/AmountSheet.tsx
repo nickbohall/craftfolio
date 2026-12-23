@@ -9,7 +9,7 @@ import { Button, Chip, Field, Sheet } from '../ui';
 import { materialWords, readUse, stashUnit } from './materialUse';
 import type { ProjectMaterial } from './materialUse';
 
-const PER_SKEIN = { grams: 'how much one skein weighs', yards: 'how many yards one skein has' };
+const PER_SKEIN = { grams: 'how much a skein weighs', yards: 'how many yards are in a skein' };
 
 /** What to tell someone when their stash didn't simply go down by the amount they typed. */
 function stashNote(pm: ProjectMaterial, amount: number | null, unit: UsageUnit, result: StashResult): [string, string] | null {
@@ -21,7 +21,7 @@ function stashNote(pm: ProjectMaterial, amount: number | null, unit: UsageUnit, 
     const same = result.quantity_in_stash === m.quantity_in_stash;
     return [
       same ? 'Saved, but your stash count didn’t change' : 'Saved, and what it took before is back in your stash',
-      `To count in ${unit}, add ${PER_SKEIN[unit]}.`,
+      `We don’t know ${PER_SKEIN[unit]}. To take this out of your stash, enter it in skeins.`,
     ];
   }
   return null;

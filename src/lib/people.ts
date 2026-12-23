@@ -1,5 +1,5 @@
-/** "Mom", "mom" and " Mom " are the same person. */
-export const personKey = (name: string | null | undefined) => (name ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+/** "Mom", "mom" and " Mom " are the same person, and so are O'Brien and O’Brien. José and Jose are not. */
+export const personKey = (name: string | null | undefined) => (name ?? '').normalize('NFC').replace(/[‘’]/g, "'").trim().replace(/\s+/g, ' ').toLocaleLowerCase();
 
 export type Person = { key: string; name: string; count: number };
 

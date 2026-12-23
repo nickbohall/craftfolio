@@ -1,10 +1,11 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, ScrollView, SectionList, StyleSheet, RefreshControl,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
+import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Colors } from '../../constants/colors';
 import { Fonts, GUTTER, Radius, Space, Typography } from '../../constants/typography';
@@ -56,6 +57,12 @@ export default function JournalScreen() {
   const [filterCraft, setFilterCraft] = useState<string | null>(null);
   const [filterPerson, setFilterPerson] = useState<string | null>(null); // a personKey
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+
+  // Coming from a project just added: it has to be in the list, whatever was filtered before.
+  const { params } = useRoute<RouteProp<{ Journal: { added?: string } | undefined }, 'Journal'>>();
+  const added = params?.added;
+  const clearFilters = () => { setFilterStatus('all'); setFilterCraft(null); setFilterPerson(null); setSearchQuery(''); };
+  useEffect(() => { if (added) clearFilters(); }, [added]);
 
   async function handleAddProject() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -163,7 +170,6 @@ export default function JournalScreen() {
   const freeNote = isPremium || checkingPro || filtering || projects.length < FREE_PROJECT_LIMIT - 1 ? null
     : projects.length <= FREE_PROJECT_LIMIT ? `${projects.length} of ${FREE_PROJECT_LIMIT} free projects`
       : `You’ve filled your ${FREE_PROJECT_LIMIT} free projects`;
-  const clearFilters = () => { setFilterStatus('all'); setFilterCraft(null); setFilterPerson(null); setSearchQuery(''); };
 
   return (
     <View style={styles.container}>

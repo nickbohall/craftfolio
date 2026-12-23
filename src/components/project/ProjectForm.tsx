@@ -54,7 +54,13 @@ function toRow(v: ProjectFormValues) {
 export type ProjectRow = ReturnType<typeof toRow>;
 
 /** What went wrong, in plain words. A title replaces “Your project wasn’t saved” when that may not be true. */
-export type SaveProblem = string | { title: string; text: string };
+export type SaveProblem = string | {
+  title: string; text: string;
+  /** Another way forward. `prepare` runs, then the form saves again. */
+  instead?: { label: string; prepare: () => void };
+};
+
+const isOpen = (status: string) => status === 'not_started' || status === 'in_progress';
 
 type Props = {
   screenTitle: string;
@@ -82,6 +88,8 @@ export function ProjectForm({ screenTitle, intro, initial, projectId, onSave, on
   const [statusBefore, setStatusBefore] = useState<string | null>(null);
   // "When did you finish it?" After "Not sure" it isn't asked again.
   const [askFinish, setAskFinish] = useState<'later' | 'now' | 'never'>('later');
+  // The finish date taken off when a project was reopened, in case they change their mind.
+  const takenOff = useRef<string | null>(null);
   const [pickingFinish, setPickingFinish] = useState(false);
   const people = usePeople(projectId);
 
@@ -102,14 +110,19 @@ export function ProjectForm({ screenTitle, intro, initial, projectId, onSave, on
 
   function chooseStatus(status: string) {
     setStatusBefore(null);
-    set({ status });
-    setAskFinish((ask) => (ask === 'never' ? ask : status === 'completed' && !values.dateCompleted ? 'now' : 'later'));
+    let { dateCompleted } = values;
+    if (isOpen(status) && dateCompleted) {
+      takenOff.current = dateCompleted;
+      dateCompleted = null;
+    } else if (!isOpen(status)) dateCompleted ??= takenOff.current;
+    set({ status, dateCompleted });
+    setAskFinish((ask) => (ask === 'never' ? ask : status === 'completed' && !dateCompleted ? 'now' : 'later'));
   }
 
   function setFinished(date: string | null) {
+    takenOff.current = null;
     if (date) setAskFinish((ask) => (ask === 'now' ? 'later' : ask));
-    const open = values.status === 'not_started' || values.status === 'in_progress';
-    if (date && open) {
+    if (date && isOpen(values.status)) {
       setStatusBefore(values.status);
       set({ dateCompleted: date, status: 'completed' });
     } else if (!date && statusBefore) {
@@ -130,8 +143,8 @@ export function ProjectForm({ screenTitle, intro, initial, projectId, onSave, on
     }
     const row = toRow(values);
     const before = toRow(baseline);
-    if (row.made_for !== before.made_for) {
-      // "mom" joins the "Mom" they already have.
+    if (personKey(row.made_for) !== personKey(before.made_for)) {
+      // "mom" joins the "Mom" they already have. Respelling the same person is left as typed.
       row.made_for = people.find((p) => p.key === personKey(row.made_for))?.name ?? row.made_for;
     }
     const changed = Object.fromEntries(Object.entries(row).filter(([key, value]) => value !== before[key as keyof ProjectRow])) as Partial<ProjectRow>;
@@ -151,7 +164,13 @@ export function ProjectForm({ screenTitle, intro, initial, projectId, onSave, on
     busy.current = false;
     setSaving(false);
     if (typeof problem === 'string') Alert.alert('Your project wasn’t saved', problem);
-    else Alert.alert(problem.title, problem.text);
+    else {
+      const { title, text, instead } = problem;
+      Alert.alert(title, text, instead && [
+        { text: 'Not now', style: 'cancel' },
+        { text: instead.label, onPress: () => { instead.prepare(); save(); } },
+      ]);
+    }
   }
 
   return (

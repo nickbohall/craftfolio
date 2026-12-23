@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ProjectForm, type ProjectFormValues, type ProjectRow } from '../../components/project/ProjectForm';
+import { ProjectForm, type ProjectFormValues, type ProjectRow, type SaveProblem } from '../../components/project/ProjectForm';
 import { EmptyState, NavAction, NavBar } from '../../components/ui';
 import { Colors } from '../../constants/colors';
 import { supabase } from '../../lib/supabase';
@@ -42,13 +42,14 @@ export default function EditProjectScreen({ route, navigation }: Props) {
   useEffect(() => { load(); }, [load]);
 
   /** Sends only what was changed here, so this copy can't undo something newer from another device. */
-  async function save(_row: ProjectRow, changed: Partial<ProjectRow>) {
+  async function save(_row: ProjectRow, changed: Partial<ProjectRow>): Promise<SaveProblem | null> {
     // Asking for the row back shows whether anything was really updated.
     const { data, error } = await supabase.from('projects').update(changed).eq('id', projectId).select('id');
     if (error) {
       // No code means no answer from the server. The changes may be there all the same.
-      const { data: now } = error.code ? { data: null } : await (supabase.from('projects') as any).select(Object.keys(changed).join(', ')).eq('id', projectId).maybeSingle();
+      const { data: now, error: unread } = error.code ? { data: null, error: null } : await (supabase.from('projects') as any).select(Object.keys(changed).join(', ')).eq('id', projectId).maybeSingle();
       if (now && Object.entries(changed).every(([key, value]) => now[key] === value)) return null;
+      if (unread) return { title: 'Your changes may have been saved', text: 'The connection dropped before we could check. They’re still here, so tap Save to try again.' };
       return 'Your changes are still here. Check your connection and try again.';
     }
     return data.length ? null : 'It may have been deleted on another device.';

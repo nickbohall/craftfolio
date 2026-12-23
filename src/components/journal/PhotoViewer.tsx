@@ -1,11 +1,29 @@
 import React, { useEffect, useState } from 'react';
-import { FlatList, Image, Modal, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Modal, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../../constants/colors';
 import { Fonts, GUTTER } from '../../constants/typography';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { IconButton } from '../ui';
+
+/** One photo, with a spinner until it is there and a line of text if it never comes. */
+function WholePhoto({ uri, width, height, label }: { uri: string; width: number; height: number; label: string }) {
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  return (
+    <>
+      <Image
+        source={{ uri }} style={{ width, height }} resizeMode="contain" accessible accessibilityRole="image" accessibilityLabel={label}
+        onLoad={() => setState('ready')} onError={() => setState('failed')}
+      />
+      {state !== 'ready' && (
+        <View style={styles.waiting} pointerEvents="none">
+          {state === 'loading' ? <ActivityIndicator size="large" color={Colors.white} /> : <Text style={styles.failed}>This photo didn’t load. Check your connection.</Text>}
+        </View>
+      )}
+    </>
+  );
+}
 
 /** Whole photos on a dark page: swipe between them, pinch to look closer. `start` is null while closed. */
 export function PhotoViewer({ photos, title, start, onClose }: {
@@ -31,10 +49,7 @@ export function PhotoViewer({ photos, title, start, onClose }: {
               style={{ width, height }} contentContainerStyle={{ width, height }} maximumZoomScale={4} minimumZoomScale={1} bouncesZoom centerContent
               showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}
             >
-              <Image
-                source={{ uri: item.storage_url }} style={{ width, height }} resizeMode="contain" accessible accessibilityRole="image"
-                accessibilityLabel={`${title}, photo ${i + 1} of ${photos.length}`}
-              />
+              <WholePhoto uri={item.storage_url} width={width} height={height} label={`${title}, photo ${i + 1} of ${photos.length}`} />
             </ScrollView>
           )}
         />
@@ -51,6 +66,8 @@ export function PhotoViewer({ photos, title, start, onClose }: {
 const DARK = '#33231B';
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: DARK },
+  waiting: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', padding: GUTTER * 2 },
+  failed: { fontFamily: Fonts.bodyMedium, fontSize: 16, lineHeight: 23, color: Colors.white, textAlign: 'center' },
   top: { position: 'absolute', left: GUTTER - 8, right: GUTTER - 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   close: { width: 44, height: 44, borderRadius: 22 },
   closeButton: { backgroundColor: `${DARK}B3` },

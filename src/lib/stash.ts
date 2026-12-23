@@ -63,6 +63,12 @@ export async function addMaterialToProject(linkId: string, projectId: string, ma
   if (error) throw error;
 }
 
+let tidying: Promise<unknown> = Promise.resolve();
+/** Runs a clean-up nobody waits for. Screens call `tidied()` before loading, so they don't show what is being removed. */
+export function tidy(work: Promise<unknown>) { tidying = Promise.allSettled([tidying, work]); }
+/** Resolves when clean-ups are done, or after a few seconds without a connection. */
+export const tidied = () => Promise.race([tidying, new Promise((resolve) => setTimeout(resolve, 3000))]);
+
 /** Change the amount a project used. Saving the same amount again changes nothing. Returns the material's new stash count. */
 export async function setMaterialUse(linkId: string, quantity: string | null): Promise<StashResult> {
   const { data, error } = await supabase.rpc('set_material_use', { p_link: linkId, p_quantity: quantity as string });

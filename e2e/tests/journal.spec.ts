@@ -289,7 +289,7 @@ test('amounts: says so when the stash can’t count it, or runs short', async ({
   await input(page, 'Amount').fill('50');
   await button(page, 'Save').click();
   await expect(dialog(page)).toContainText('Saved, but your stash count didn’t change');
-  await expect(dialog(page)).toContainText('To count in grams, add how much one skein weighs.');
+  await expect(dialog(page)).toContainText('To take this out of your stash, enter it in skeins.');
   await answer(page, 'OK');
   await expect(input(page, 'Amount')).toHaveCount(0);
   expect(await a.stock()).toEqual([8]);
@@ -367,7 +367,7 @@ test('removing: says where it stays, and can be repeated after a lost reply', as
 
   await loseReply(page, /rpc\/remove_material_use/);
   await button(page, /^Remove Mala/).click();
-  await expect(dialog(page)).toContainText('This project used 2 skeins');
+  await expect(dialog(page)).toContainText('This project may have used 2 skeins');
   await answer(page, 'Remove and put it back');
   await expect(dialog(page)).toContainText('Couldn’t remove it');
   await answer(page, 'OK');

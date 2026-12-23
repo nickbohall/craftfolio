@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import { Button, Field } from '../../components/ui';
 import { useAuth } from '../../hooks/useAuth';
-import { authMessage, requestPasswordCode, setNewPassword, signOut, verifyPasswordCode } from '../../lib/supabase';
+import { useUnsavedChanges } from '../../hooks/useUnsavedChanges';
+import { abandonReset, authMessage, requestPasswordCode, setNewPassword, verifyPasswordCode } from '../../lib/supabase';
 import { validateNewPassword } from '../../lib/validation';
 import { AuthLayout, Notice } from './AuthLayout';
 import { PasswordField } from './PasswordField';
@@ -19,11 +20,12 @@ export default function ResetPasswordScreen({ navigation, route }: any) {
   // A code works once, so after it is accepted only the password can still need another try.
   const [verified, setVerified] = useState(false);
   const abandoned = useRef(false);
+  useUnsavedChanges(false, loading); // no going back while the code or password is on its way
   // The password whose save got no reply: it may have been saved.
   const unsure = useRef<string | null>(null);
 
   // Leaving after the code was accepted, without a new password, must not leave them half signed in.
-  useEffect(() => () => { if (abandoned.current) signOut().catch(() => {}); }, []);
+  useEffect(() => () => { if (abandoned.current) abandonReset(); }, []);
 
   async function handleSave() {
     if (loading) return;

@@ -8,6 +8,17 @@ import { Colors } from '../../constants/colors';
 import { Fonts, GUTTER, Radius, Space, Typography } from '../../constants/typography';
 import { Button, Sheet, Tag } from '../ui';
 
+/** A photo in the grid. If it can't be loaded it says so, so it can still be moved or removed. */
+function Tile({ uri }: { uri: string }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <>
+      <Image source={{ uri }} style={styles.photo} onLoad={() => setFailed(false)} onError={() => setFailed(true)} />
+      {failed && <View style={styles.failed} pointerEvents="none"><Text style={styles.failedText}>Didn’t load</Text></View>}
+    </>
+  );
+}
+
 const mascot = require('../../../assets/images/mascot-icon.png');
 const GAP = 10;
 
@@ -108,7 +119,7 @@ export function PhotoGrid<T extends GridPhoto>({ photos, onChange, onAdd, disabl
               accessibilityHint="Opens options to move or remove it"
               style={i === 0 ? [styles.cover, { maxHeight: height * 0.5 }] : { width: tile, height: tile }}
             >
-              <Image source={{ uri: photo.uri }} style={styles.photo} />
+              <Tile uri={photo.uri} />
               {open && i === picked && <View style={styles.picked} />}
               {i === 0 && <Tag label="Cover" tone="brand" style={styles.tag} />}
               {photo.unsaved && <Tag label="Not saved" tone="warning" style={i === 0 ? styles.tagRight : styles.tag} />}
@@ -155,6 +166,8 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.6 },
   cover: { width: '100%', aspectRatio: 4 / 3 },
   photo: { width: '100%', height: '100%', borderRadius: Radius.md, backgroundColor: Colors.surfaceElevated },
+  failed: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  failedText: { fontFamily: Fonts.bodyBold, fontSize: 14, color: Colors.primary },
   picked: { ...StyleSheet.absoluteFillObject, borderRadius: Radius.md, borderWidth: 4, borderColor: Colors.primary },
   tag: { position: 'absolute', left: 8, bottom: 8 },
   tagRight: { position: 'absolute', right: 8, bottom: 8 },

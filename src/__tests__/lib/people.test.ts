@@ -7,3 +7,9 @@ test('different spellings of one person are grouped under the commonest', () => 
   ]);
   expect(personKey(undefined)).toBe('');
 });
+
+test('the same name typed another way is still one person', () => {
+  expect(personKey('O’Brien')).toBe(personKey("O'Brien"));
+  expect(personKey('Jose\u0301')).toBe(personKey('José'));
+  expect(personKey('Jose')).not.toBe(personKey('José'));
+});

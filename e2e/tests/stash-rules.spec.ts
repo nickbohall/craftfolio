@@ -39,6 +39,24 @@ test('stash rules: retries, old-app rows, and amounts', async ({ page }) => {
   expect(JSON.parse((await use(two, '10')).body)[0]).toMatchObject({ quantity_in_stash: 0, stash_status: 'used_up', short: 2 });
   await rpc('remove_material_use', { p_link: two, p_return: true }); expect(await stock()).toBe(8);
 
+  // An old shortfall isn't taken out of a stash that was restocked and counted since.
+  await set('quantity_in_stash = 3');
+  const lacking = await link();
+  await add(lacking, '10'); expect(await stock()).toBe(0);
+  await set("quantity_in_stash = 5, stash_status = 'in_stash'");
+  expect(JSON.parse((await use(lacking, '9')).body)[0]).toMatchObject({ quantity_in_stash: 5, short: 0 });
+  await use(lacking, '10'); expect(await stock()).toBe(4);
+  await use(lacking, '1'); expect(await stock()).toBe(7);
+  await rpc('remove_material_use', { p_link: lacking, p_return: false });
+
+  // Grams used before the weight was known were already gone when the rest was counted.
+  await set('quantity_in_stash = 3, weight_per_skein_grams = null');
+  const weighed = await link();
+  await add(weighed, '150 grams'); expect(await stock()).toBe(3);
+  await set('weight_per_skein_grams = 100');
+  await use(weighed, '160 grams'); expect(await stock()).toBe(2.9);
+  await rpc('remove_material_use', { p_link: weighed, p_return: false });
+
   // Used before it was counted: only changes count.
   await set('quantity_in_stash = null');
   const three = await link();

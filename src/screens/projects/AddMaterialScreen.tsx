@@ -21,7 +21,7 @@ import { usePremium } from '../../hooks/usePremium';
 import { useUnsavedChanges } from '../../hooks/useUnsavedChanges';
 import { parseAmount } from '../../lib/forms';
 import { MATERIAL_TYPES, materialLabel, typeGroup } from '../../lib/materialUtils';
-import { addMaterialToProject, formatAmount, isCounted, removeMaterialUse, setMaterialUse, toStashUnit } from '../../lib/stash';
+import { addMaterialToProject, formatAmount, isCounted, removeMaterialUse, setMaterialUse, tidy, toStashUnit } from '../../lib/stash';
 import type { UsageUnit } from '../../lib/stash';
 import { supabase } from '../../lib/supabase';
 import { isNeedleType } from '../../lib/validation';
@@ -59,12 +59,15 @@ async function writeMaterial(id: string, userId: string, row: Record<string, unk
   if (failed) throw failed;
 }
 
-/** Tidies up after a try that failed and was given up on: it may have been saved in part. Best effort, nobody is waiting. */
-async function abandon({ materialId, linkId, sent, linkSent }: Attempt, projectId: string) {
+/**
+ * Tidies up after a try that failed and was given up on: it may have been saved in part. Best effort.
+ * With `keep`, a material meant for the stash stays there.
+ */
+async function abandon({ materialId, linkId, sent, linkSent }: Attempt, projectId: string, keep = true) {
   try {
     if (linkSent) await removeMaterialUse(linkId, !sent);
     if (!sent) return;
-    if (projectId && sent.quantity_in_stash != null) {
+    if (keep && projectId && sent.quantity_in_stash != null) {
       // They wanted it in the stash, so it stays, with the amount they said is left.
       await supabase.from('materials').update({ quantity_in_stash: sent.quantity_in_stash, stash_status: sent.stash_status } as any).eq('id', materialId);
     } else {
@@ -112,8 +115,7 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
   const using = useRef<Attempt>(null as unknown as Attempt);
   using.current ??= newAttempt();
   useEffect(() => () => {
-    abandon(making.current, projectId);
-    abandon(using.current, projectId);
+    if (making.current.sent || using.current.linkSent) tidy(Promise.all([abandon(making.current, projectId), abandon(using.current, projectId)]));
   }, [projectId]);
 
   const [picking, setPicking] = useState(false);
@@ -245,6 +247,21 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
     });
   }
 
+  /** Opens the saved materials. What a failed try half saved goes first (it is still in the form), so it can't be picked and then tidied away. */
+  async function openPicker() {
+    const attempt = making.current;
+    if (busy.current) return;
+    if (attempt.sent) {
+      making.current = newAttempt();
+      busy.current = true;
+      setSaving(true);
+      await abandon(attempt, projectId, false);
+      busy.current = false;
+      setSaving(false);
+    }
+    setPicking(true);
+  }
+
   function pick(m: MaterialRecord | null) {
     abandon(using.current, projectId);
     using.current = newAttempt();
@@ -372,7 +389,7 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
               </TouchableOpacity>
 
               {!editing && !toStash && (
-                <TouchableOpacity style={styles.saved} onPress={() => setPicking(true)} accessibilityRole="button" accessibilityLabel="Choose one I’ve saved">
+                <TouchableOpacity style={styles.saved} onPress={openPicker} accessibilityRole="button" accessibilityLabel="Choose one I’ve saved">
                   <Ionicons name="basket-outline" size={22} color={Colors.primary} />
                   <Text style={styles.savedText}>Choose one I’ve saved</Text>
                   <Ionicons name="chevron-forward" size={18} color={Colors.textTertiary} />

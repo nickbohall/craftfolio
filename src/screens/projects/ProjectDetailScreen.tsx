@@ -25,7 +25,7 @@ import { fromDateString } from '../../lib/forms';
 import { isNeedleType } from '../../lib/validation';
 import type { MaterialType } from '../../lib/validation';
 import { shareProject } from '../../lib/sharing';
-import { deleteProject, formatAmount, removeMaterialUse, takenFromStash } from '../../lib/stash';
+import { deleteProject, formatAmount, removeMaterialUse, takenFromStash, tidied } from '../../lib/stash';
 
 type RootStackParamList = {
   ProjectDetail: { projectId: string };
@@ -76,6 +76,7 @@ export default function ProjectDetailScreen() {
   const [refreshing, setRefreshing] = useState(false);
 
   const [photoIndex, setPhotoIndex] = useState(0);
+  const [broken, setBroken] = useState<string[]>([]); // photos that didn't load
   const [viewing, setViewing] = useState<number | null>(null);
   const pager = useRef<ScrollView>(null);
   const [pastPhoto, setPastPhoto] = useState(false);
@@ -90,6 +91,8 @@ export default function ProjectDetailScreen() {
   const load = useCallback(async () => {
     const request = ++latest.current;
     const isLatest = () => request === latest.current;
+    // Something added here and then discarded may still be on its way out.
+    await tidied();
     await Promise.all([
       supabase.from('projects').select(PROJECT).eq('id', projectId).maybeSingle().then(({ data, error }) => {
         if (!isLatest()) return;
@@ -144,7 +147,7 @@ export default function ProjectDetailScreen() {
     };
     const taken = takenFromStash(pm, mat);
     if (taken > 0) {
-      Alert.alert(`Remove ${full}?`, `This project used ${formatAmount(taken, stashUnit(mat))} from your stash.`, [
+      Alert.alert(`Remove ${full}?`, `This project ${pm.stash_deducted == null ? 'may have used' : 'used'} ${formatAmount(taken, stashUnit(mat))} from your stash.`, [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Remove and put it back', onPress: () => remove(true) },
         { text: 'Remove only', style: 'destructive', onPress: () => remove(false) },
@@ -239,7 +242,7 @@ export default function ProjectDetailScreen() {
         refreshControl={
           <RefreshControl
             refreshing={refreshing} progressViewOffset={insets.top} tintColor={Colors.primary} colors={[Colors.primary]}
-            onRefresh={() => { setRefreshing(true); load(); }}
+            onRefresh={() => { setRefreshing(true); setBroken([]); load(); }}
           />
         }
       >
@@ -254,7 +257,12 @@ export default function ProjectDetailScreen() {
                   key={photo.id} onPress={() => setViewing(i)} accessibilityRole="imagebutton"
                   accessibilityLabel={`${project.title}, photo ${i + 1} of ${photos.length}`} accessibilityHint="Shows the whole photo"
                 >
-                  <Image source={{ uri: photo.storage_url }} style={{ width, height: headerHeight }} resizeMode="cover" />
+                  {broken.includes(photo.storage_url) ? <StitchCover craft={craft} width={width} height={headerHeight} /> : (
+                    <Image
+                      source={{ uri: photo.storage_url }} style={{ width, height: headerHeight }} resizeMode="cover"
+                      onError={() => setBroken((b) => [...b, photo.storage_url])}
+                    />
+                  )}
                 </Pressable>
               ))}
             </ScrollView>

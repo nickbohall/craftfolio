@@ -79,13 +79,19 @@ export async function resendConfirmation(email: string) {
   if (error) throw error;
 }
 
+let leaving: Promise<unknown> = Promise.resolve();
+/** Ends a password reset that was given up on. Signing in waits for it, or it would sign them straight out again. */
+export function abandonReset() { leaving = signOut().catch(() => {}); }
+
 export async function signInWithEmail(email: string, password: string) {
+  await leaving;
   const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
   if (error) throw error;
   return data;
 }
 
 export async function signInWithGoogle(): Promise<void> {
+  await leaving;
   const redirectUrl = AuthSession.makeRedirectUri({
     scheme: 'craftfolio',
     path: 'auth/callback',
@@ -124,6 +130,7 @@ export async function signInWithGoogle(): Promise<void> {
 }
 
 export async function signInWithApple(): Promise<void> {
+  await leaving;
   const rawNonce = Crypto.randomUUID();
   const hashedNonce = await Crypto.digestStringAsync(
     Crypto.CryptoDigestAlgorithm.SHA256,
