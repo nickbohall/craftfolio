@@ -2,9 +2,9 @@ import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { PhotoGrid, newPhotoKey, type GridPhoto } from '../../components/project/PhotoGrid';
+import { PhotoGrid, newPhoto, type GridPhoto } from '../../components/project/PhotoGrid';
 import { useUnsavedChanges } from '../../hooks/useUnsavedChanges';
-import { NavAction, NavBar } from '../../components/ui';
+import { Button, NavAction, NavBar } from '../../components/ui';
 import { Colors } from '../../constants/colors';
 
 type RootStackParamList = {
@@ -18,14 +18,18 @@ export default function AddPhotosScreen({ navigation }: Props) {
   // Only while in front: once the details screen has saved the project, this one is removed from behind it.
   useUnsavedChanges(useIsFocused() && photos.length > 0);
 
+  const next = () => navigation.navigate('AddDetails', { photos: photos.map((p) => p.uri) });
   return (
     <View style={styles.container}>
       <NavBar
-        title="Add photos"
+        title="New project"
         left={<NavAction label="Cancel" onPress={() => navigation.goBack()} />}
-        right={<NavAction label={photos.length ? 'Next' : 'Skip'} strong onPress={() => navigation.navigate('AddDetails', { photos: photos.map((p) => p.uri) })} />}
+        right={photos.length > 0 && <NavAction label="Next" strong onPress={next} />}
       />
-      <PhotoGrid photos={photos} onChange={setPhotos} onAdd={(uris) => setPhotos((prev) => [...prev, ...uris.map((uri) => ({ key: newPhotoKey(), uri }))])} />
+      <PhotoGrid
+        photos={photos} onChange={setPhotos} onAdd={(uris) => setPhotos((prev) => [...prev, ...uris.map(newPhoto)])}
+        emptyAction={<Button label="No photos yet" kind="link" onPress={next} />}
+      />
     </View>
   );
 }

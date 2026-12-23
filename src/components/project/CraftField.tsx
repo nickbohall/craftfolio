@@ -44,16 +44,19 @@ export function CraftField({ value, onChange }: { value: Craft | null; onChange:
     // Without the list we can't tell whether this craft already exists.
     const known = crafts ?? (await load());
     const existing = known?.find((c) => c.name.toLowerCase() === name.toLowerCase());
-    const { data } = existing || !known
-      ? { data: existing }
-      : await supabase.from('craft_types').insert({ name, is_custom: true }).select('id, name').single();
+    let craft: NamedCraft | null | undefined = existing;
+    if (known && !existing) {
+      const { data, error: problem } = await supabase.from('craft_types').insert({ name, is_custom: true }).select('id, name').single();
+      if (data) setCrafts([...known, data].sort((a, b) => a.name.localeCompare(b.name)));
+      // Already there: added on another device, or by an earlier try whose reply was lost.
+      craft = data ?? (problem?.code === '23505' ? (await load())?.find((c) => c.name.toLowerCase() === name.toLowerCase()) : null);
+    }
     setAdding(false);
-    if (!data) {
+    if (!craft) {
       setError('That craft wasn’t added. Check your connection and try again.');
       return;
     }
-    if (!existing) setCrafts([...known!, data].sort((a, b) => a.name.localeCompare(b.name)));
-    pick(data);
+    pick(craft);
   }
 
   const name = value && (value.name ?? crafts?.find((c) => c.id === value.id)?.name ?? 'Saved craft');

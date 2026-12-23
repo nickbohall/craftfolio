@@ -1,14 +1,16 @@
 import React, { useRef, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Alert, Image, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../../constants/colors';
-import { GUTTER, Space, Typography } from '../../constants/typography';
-import { parseAmount } from '../../lib/forms';
+import { GUTTER, Radius, Space, Typography } from '../../constants/typography';
+import { parseAmount, toDateString } from '../../lib/forms';
+import { personKey } from '../../lib/people';
 import { validateProjectDetails } from '../../lib/validation';
 import { Button, Chip, Field, NavAction, NavBar, STATUS } from '../ui';
 import { CraftField, type Craft } from './CraftField';
-import { DateField } from './DateField';
+import { DateField, DayPicker } from './DateField';
+import { MadeForField, usePeople } from './MadeForField';
 import { useUnsavedChanges } from '../../hooks/useUnsavedChanges';
 
 export type ProjectFormValues = {
@@ -51,18 +53,25 @@ function toRow(v: ProjectFormValues) {
 }
 export type ProjectRow = ReturnType<typeof toRow>;
 
+/** What went wrong, in plain words. A title replaces “Your project wasn’t saved” when that may not be true. */
+export type SaveProblem = string | { title: string; text: string };
+
 type Props = {
   screenTitle: string;
+  /** Shows the title large above the form, next to this photo, instead of in the bar. */
+  intro?: { cover?: string };
   initial: ProjectFormValues;
-  /** Saves the project. Resolves to a plain-words message if it failed, or null. */
-  onSave: (row: ProjectRow) => Promise<string | null>;
+  /** The project being edited. */
+  projectId?: string;
+  /** Saves the project. `changed` holds only what differs from `initial`. Resolves to the problem, or null if it worked. */
+  onSave: (row: ProjectRow, changed: Partial<ProjectRow>) => Promise<SaveProblem | null>;
   onSaved: () => void;
   /** Adds a save button under the form. */
   submitLabel?: string;
 };
 
 /** The whole add or edit screen for a project's details. */
-export function ProjectForm({ screenTitle, initial, onSave, onSaved, submitLabel }: Props) {
+export function ProjectForm({ screenTitle, intro, initial, projectId, onSave, onSaved, submitLabel }: Props) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [baseline] = useState(initial);
@@ -71,6 +80,10 @@ export function ProjectForm({ screenTitle, initial, onSave, onSaved, submitLabel
   const [tried, setTried] = useState(false);
   // The status before a finish date changed it, so clearing the date can put it back.
   const [statusBefore, setStatusBefore] = useState<string | null>(null);
+  // "When did you finish it?" After "Not sure" it isn't asked again.
+  const [askFinish, setAskFinish] = useState<'later' | 'now' | 'never'>('later');
+  const [pickingFinish, setPickingFinish] = useState(false);
+  const people = usePeople(projectId);
 
   const scroll = useRef<ScrollView>(null);
   const positions = useRef<Record<string, number>>({});
@@ -87,7 +100,14 @@ export function ProjectForm({ screenTitle, initial, onSave, onSaved, submitLabel
   const errors = findErrors(values);
   const track = (key: string) => (e: { nativeEvent: { layout: { y: number } } }) => { positions.current[key] = e.nativeEvent.layout.y; };
 
+  function chooseStatus(status: string) {
+    setStatusBefore(null);
+    set({ status });
+    setAskFinish((ask) => (ask === 'never' ? ask : status === 'completed' && !values.dateCompleted ? 'now' : 'later'));
+  }
+
   function setFinished(date: string | null) {
+    if (date) setAskFinish((ask) => (ask === 'now' ? 'later' : ask));
     const open = values.status === 'not_started' || values.status === 'in_progress';
     if (date && open) {
       setStatusBefore(values.status);
@@ -108,9 +128,21 @@ export function ProjectForm({ screenTitle, initial, onSave, onSaved, submitLabel
       if (first === 'hours') hoursInput.current?.focus();
       return;
     }
+    const row = toRow(values);
+    const before = toRow(baseline);
+    if (row.made_for !== before.made_for) {
+      // "mom" joins the "Mom" they already have.
+      row.made_for = people.find((p) => p.key === personKey(row.made_for))?.name ?? row.made_for;
+    }
+    const changed = Object.fromEntries(Object.entries(row).filter(([key, value]) => value !== before[key as keyof ProjectRow])) as Partial<ProjectRow>;
+    if (!Object.keys(changed).length) {
+      allowNavigation();
+      onSaved();
+      return;
+    }
     busy.current = true;
     setSaving(true);
-    const problem = await onSave(toRow(values)).catch(() => 'Check your connection and try again.');
+    const problem = await onSave(row, changed).catch(() => 'Check your connection and try again.');
     if (problem === null) {
       allowNavigation();
       onSaved();
@@ -118,31 +150,49 @@ export function ProjectForm({ screenTitle, initial, onSave, onSaved, submitLabel
     }
     busy.current = false;
     setSaving(false);
-    Alert.alert('Your project wasn’t saved', problem);
+    if (typeof problem === 'string') Alert.alert('Your project wasn’t saved', problem);
+    else Alert.alert(problem.title, problem.text);
   }
 
   return (
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <NavBar
-        title={screenTitle}
+        title={intro ? undefined : screenTitle}
         left={<NavAction label="Cancel" onPress={() => navigation.goBack()} disabled={saving} />}
         right={<NavAction label={saving ? 'Saving…' : 'Save'} strong onPress={save} disabled={saving} />}
       />
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + Space.xxl }]}>
         <View pointerEvents={saving ? 'none' : 'auto'}>
+          {intro && (
+            <View style={styles.intro}>
+              {!!intro.cover && <Image source={{ uri: intro.cover }} style={styles.introPhoto} accessible={false} />}
+              <Text style={styles.introTitle} accessibilityRole="header">{screenTitle}</Text>
+            </View>
+          )}
           <View onLayout={track('title')}>
             <Field ref={titleInput} label="Title" value={values.title} onChangeText={(title) => set({ title })} placeholder="What did you make?" error={tried ? errors.title : null} />
           </View>
           <CraftField value={values.craft} onChange={(craft) => set({ craft })} />
-          <Field label="Made for" value={values.madeFor} onChangeText={(madeFor) => set({ madeFor })} placeholder="Mom, a friend, yourself" />
+          <MadeForField value={values.madeFor} onChange={(madeFor) => set({ madeFor })} people={people} />
 
           <Text style={styles.label}>Status</Text>
           <View style={styles.chips}>
             {Object.entries(STATUS).map(([value, { label }]) => (
-              <Chip key={value} label={label} active={values.status === value} onPress={() => { setStatusBefore(null); set({ status: value }); }} />
+              <Chip key={value} label={label} active={values.status === value} onPress={() => chooseStatus(value)} />
             ))}
           </View>
           {statusBefore && <Text style={styles.statusNote}>Marked finished because you added a finish date.</Text>}
+          {askFinish === 'now' && (
+            <View style={styles.ask}>
+              <Text style={styles.askTitle}>When did you finish it?</Text>
+              <View style={styles.chips}>
+                <Chip label="Today" onPress={() => setFinished(toDateString(new Date()))} />
+                <Chip label="Pick a day" onPress={() => { Keyboard.dismiss(); setPickingFinish(true); }} />
+                <Chip label="Not sure" onPress={() => setAskFinish('never')} />
+              </View>
+            </View>
+          )}
+          <DayPicker open={pickingFinish} title="When did you finish it?" value={null} onPick={setFinished} onClose={() => setPickingFinish(false)} />
 
           <View style={styles.dates} onLayout={track('dates')}>
             <DateField label="Started" value={values.dateStarted} onChange={(dateStarted) => set({ dateStarted })} />
@@ -156,8 +206,8 @@ export function ProjectForm({ screenTitle, initial, onSave, onSaved, submitLabel
               error={tried ? errors.hours : null}
             />
           </View>
-          <Field label="Pattern name" value={values.patternName} onChangeText={(patternName) => set({ patternName })} placeholder="Cozy Cable Cardigan" />
-          <Field label="Pattern designer" value={values.patternDesigner} onChangeText={(patternDesigner) => set({ patternDesigner })} placeholder="Andrea Mowry" />
+          <Field label="Pattern name" value={values.patternName} onChangeText={(patternName) => set({ patternName })} placeholder="Name on the pattern" />
+          <Field label="Pattern designer" value={values.patternDesigner} onChangeText={(patternDesigner) => set({ patternDesigner })} placeholder="Who wrote it" />
           <Field label="Where the pattern is from" value={values.patternSource} onChangeText={(patternSource) => set({ patternSource })} placeholder="A link, book or shop" autoCapitalize="none" />
           <Field label="Notes" value={values.notes} onChangeText={(notes) => set({ notes })} placeholder="Changes you made, tips for next time" multiline />
 
@@ -186,9 +236,14 @@ export function ProjectForm({ screenTitle, initial, onSave, onSaved, submitLabel
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
   content: { paddingHorizontal: GUTTER, paddingTop: Space.sm },
+  intro: { flexDirection: 'row', alignItems: 'center', gap: Space.lg, marginBottom: Space.xl },
+  introPhoto: { width: 68, height: 68, borderRadius: Radius.md, backgroundColor: Colors.surfaceElevated, transform: [{ rotate: '-3deg' }] },
+  introTitle: { ...Typography.pageTitle, flex: 1 },
   label: { ...Typography.label, marginBottom: 6 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: Space.sm },
   statusNote: { ...Typography.small, marginTop: Space.sm },
+  ask: { marginTop: Space.md, padding: Space.lg, gap: Space.md, borderRadius: Radius.lg, backgroundColor: Colors.primaryUltraLight },
+  askTitle: { ...Typography.cardTitle, color: Colors.onLavender },
   dates: { marginTop: Space.lg },
   section: { ...Typography.sectionTitle, marginTop: Space.lg, marginBottom: Space.md },
   visibility: { flexDirection: 'row', alignItems: 'center', gap: Space.lg, minHeight: 44 },

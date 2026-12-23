@@ -1,5 +1,7 @@
 import type { Page, Route } from '@playwright/test';
-import { test, start, expect, sql } from '../fixtures';
+import { test, start, expect, sql, control } from '../fixtures';
+
+const REST = '**/rest/v1/';
 
 // Icons drawn from a font can put an odd character in front of a button's text.
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name: typeof name === 'string' ? new RegExp(`^\\W*${name}$`) : name }).filter({ visible: true });
@@ -19,6 +21,32 @@ async function fail(page: Page, path: string, methods: string[], only: (n: numbe
   await page.route(path, handler);
   return () => page.unroute(path, handler);
 }
+/** The server does the work, but the phone never hears back. */
+async function loseReply(page: Page, path: string, method: string, times = 1) {
+  let n = 0;
+  await page.route(path, async (r) => {
+    if (r.request().method() !== method || n++ >= times) return r.fallback();
+    await r.fetch();
+    await r.abort();
+  });
+}
+/** Bodies sent with this method from now on. */
+function sent(page: Page, method: string, path: string) {
+  const bodies: any[] = [];
+  page.on('request', (r) => { if (r.method() === method && r.url().includes(path)) bodies.push(r.postDataJSON()); });
+  return bodies;
+}
+/** From the empty journal to the details form, with this many photos. */
+async function newProject(page: Page, photos: number) {
+  await button(page, /Add your first project|Start your first project|Add project/).click();
+  if (photos) {
+    await page.evaluate((count) => { (window as any).__picker = { count }; }, photos);
+    await button(page, 'Choose from library').click();
+    await button(page, 'Next').click();
+  } else await button(page, 'No photos yet').click();
+  await expect(page.getByRole('heading', { name: 'About this project' })).toBeVisible();
+}
+const saved = (page: Page) => expect(button(page, 'See it in my journal')).toBeVisible({ timeout: 15_000 });
 async function answer(page: Page, title: string, choice: string) {
   await native(page, title).getByRole('button', { name: choice, exact: true }).click();
   await expect(native(page, title)).toHaveCount(0);
@@ -104,7 +132,9 @@ test('create a project from photos to materials, through failures', async ({ pag
   await answer(page, 'Discard changes?', 'Keep editing');
 
   await button(page, 'Save project').dblclick();
-  await expect(page.getByText('Project saved')).toBeVisible();
+  await expect(page.getByText('It’s in your journal now.')).toBeVisible();
+  await expect(page.getByLabel('Made for Gran', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Cover photo of Tea cosy')).toBeVisible();
   const [p, ...others] = await projects(page, a.id);
   expect(others).toEqual([]);
   expect(p).toMatchObject({
@@ -114,11 +144,254 @@ test('create a project from photos to materials, through failures', async ({ pag
   expect(p.craft_type_id).toBeTruthy();
   expect((await photoRows(page, a.id)).map((r) => [r.is_cover, r.sort_order])).toEqual([[true, 0], [false, 1], [false, 2]]);
   expect(await files(page, a.id)).toBe(3);
-  await button(page, 'Done').click();
+  await button(page, 'See it in my journal').click();
   await expect(page.getByRole('tab', { name: /journal/i })).toBeVisible();
   await expect(native(page, 'Discard changes?')).toHaveCount(0);
   await expect(page.getByText('Tea cosy')).toBeVisible();
 });
+
+test('finished: asks for the day once, and "not sure" is an answer', async ({ page }) => {
+  const a = await start(page);
+  await newProject(page, 0);
+  const question = page.getByText('When did you finish it?');
+  await field(page, 'Title').fill('Old scarf');
+  await expect(question).toHaveCount(0);
+  await button(page, 'Finished').click();
+  await expect(question).toBeVisible();
+  await button(page, 'Paused').click();
+  await expect(question).toHaveCount(0);
+
+  await button(page, 'Finished').click();
+  await button(page, 'Pick a day').click();
+  await page.getByLabel('Date picker').fill('2019-12-24');
+  await button(page, 'Done').click();
+  await expect(button(page, 'Finished: Dec 24, 2019')).toBeVisible();
+  await expect(question).toHaveCount(0);
+  await button(page, 'Clear Finished').click();
+  // The status was their own choice, so it stays.
+  await expect(button(page, 'Finished')).toHaveCSS('background-color', 'rgb(95, 75, 139)');
+  await button(page, 'Finished').click();
+  await button(page, 'Today').click();
+  await expect(button(page, /^Finished: \w+ \d/)).toBeVisible();
+  await button(page, 'Clear Finished').click();
+
+  await button(page, 'Finished').click();
+  await button(page, 'Not sure').click();
+  await expect(question).toHaveCount(0);
+  await button(page, 'Paused').click();
+  await button(page, 'Finished').click();
+  await expect(question).toHaveCount(0);
+  await button(page, 'Save project').click();
+  await saved(page);
+  expect(await projects(page, a.id)).toMatchObject([{ status: 'completed', finished: null }]);
+  // No photo and no recipient: the mascot, and no empty tag.
+  await expect(page.getByLabel(/^Cover photo of/)).toHaveCount(0);
+  await expect(page.getByLabel(/^Made for/).filter({ visible: true })).toHaveCount(0);
+});
+
+test('made for: suggests people used before and keeps one spelling', async ({ page }) => {
+  const a = await start(page);
+  await sql(page, `insert into projects (user_id, title, made_for) select '${a.id}', 'P' || n, name from (values
+    (1,'Mom'),(2,'Mom'),(3,'mom '),(4,'Molly'),(5,'Molly'),(6,'Priya'),(7,'Sam'),(8,'Jess'),(9,'Lou'),(10,'Zed'),(11,null)) as v(n, name) returning id`);
+  // Someone else's public project must not lend its names.
+  const other = await control(page, 'user');
+  await sql(page, `insert into projects (user_id, title, made_for, is_shareable) values ('${other.id}', 'X', 'Aaron Stranger', true) returning id`);
+  await page.reload();
+  await page.getByText('P11', { exact: true }).click();
+  await button(page, 'Edit project').click();
+  const list = page.getByLabel('People you’ve made things for').getByRole('button');
+  await expect(list).toHaveText(['Mom', 'Molly', 'Jess', 'Lou', 'Priya', 'Sam']);
+  await field(page, 'Made for').fill(' mO');
+  await expect(list).toHaveText(['Mom', 'Molly']);
+  await list.filter({ hasText: 'Molly' }).click();
+  await expect(field(page, 'Made for')).toHaveValue('Molly');
+  await expect(list).toHaveCount(0);
+  await field(page, 'Made for').fill('MOM ');
+  await expect(list).toHaveCount(0);
+  await button(page, 'Save').click();
+  await expect(detail(page)).toBeVisible();
+  expect((await projects(page, a.id)).find((p) => p.title === 'P11').made_for).toBe('Mom');
+
+  // Someone new is kept as typed, and a name used only here can be respelled.
+  for (const name of ['aunt May', 'Aunt May']) {
+    await button(page, 'Edit project').click();
+    await field(page, 'Made for').fill(name);
+    await button(page, 'Save').click();
+    await expect(detail(page)).toBeVisible();
+    expect((await projects(page, a.id)).find((p) => p.title === 'P11').made_for).toBe(name);
+  }
+});
+
+test('made for: a failed load of people changes nothing', async ({ page }) => {
+  const a = await start(page, { projects: 1 });
+  await page.getByText('Granny square blanket').click();
+  await expect(detail(page)).toBeVisible();
+  await page.route(`${REST}projects*`, (r) => (r.request().url().includes('not.is.null') ? r.abort() : r.fallback()));
+  await button(page, 'Edit project').click();
+  await field(page, 'Made for').fill('MOM');
+  await expect(page.getByLabel('People you’ve made things for')).toHaveCount(0);
+  await button(page, 'Save').click();
+  await expect(detail(page)).toBeVisible();
+  expect((await projects(page, a.id))[0].made_for).toBe('MOM');
+});
+
+test('edit: sends only what changed, so newer changes elsewhere survive', async ({ page }) => {
+  const a = await start(page, { projects: 1 });
+  await sql(page, `update projects set is_shareable = true where user_id = '${a.id}' returning id`);
+  const patches = sent(page, 'PATCH', '/projects');
+  await openProject(page, 'Edit project');
+  await expect(field(page, 'Title')).toHaveValue('Granny square blanket');
+  await sql(page, `update projects set is_shareable = false, technique_notes = 'Newer notes', hours_logged = 50 where user_id = '${a.id}' returning id`);
+  await button(page, 'Save').click();
+  await expect(detail(page)).toBeVisible();
+  expect(patches).toEqual([]);
+
+  await button(page, 'Edit project').click();
+  await expect(field(page, 'Notes')).toHaveValue('Newer notes');
+  await sql(page, `update projects set technique_notes = 'Newest notes' where user_id = '${a.id}' returning id`);
+  await field(page, 'Title').fill('Blanket');
+  // The reply is lost, but the change did arrive.
+  await loseReply(page, `${REST}projects*`, 'PATCH');
+  await button(page, 'Save').click();
+  await expect(detail(page)).toBeVisible();
+  await expect(native(page, 'Your project wasn’t saved')).toHaveCount(0);
+  expect(patches).toEqual([{ title: 'Blanket' }]);
+  expect(await projects(page, a.id)).toMatchObject([{ title: 'Blanket', is_shareable: false, technique_notes: 'Newest notes', hours: 50 }]);
+});
+
+for (const path of ['projects', 'project_photos']) {
+  test(`create: a lost reply from ${path} still counts as saved`, async ({ page }) => {
+    const a = await start(page);
+    await newProject(page, 2);
+    await field(page, 'Title').fill('Half');
+    await loseReply(page, `${REST}${path}*`, 'POST');
+    await button(page, 'Save project').click();
+    await saved(page);
+    expect([(await projects(page, a.id)).length, (await photoRows(page, a.id)).length, await files(page, a.id)]).toEqual([1, 2, 2]);
+  });
+}
+
+test('create: when a try can’t be checked or undone, it says so and keeps the photo files', async ({ page }) => {
+  const a = await start(page);
+  await newProject(page, 2);
+  await field(page, 'Title').fill('Half');
+  // Everything after the first photo rows is lost: reading back and undoing.
+  await loseReply(page, `${REST}project_photos*`, 'POST');
+  let cut = true;
+  await page.route(`${REST}projects*`, (r) => (cut && ['GET', 'DELETE'].includes(r.request().method()) ? r.abort() : r.fallback()));
+  const state = async () => [(await projects(page, a.id)).length, (await photoRows(page, a.id)).length, await files(page, a.id)];
+  for (let i = 0; i < 2; i++) {
+    await button(page, 'Save project').click();
+    await expect(native(page, 'Your project may have been saved')).toContainText('look in your journal', { timeout: 15_000 });
+    await answer(page, 'Your project may have been saved', 'OK');
+    expect(await state()).toEqual([1, 2, 2]);
+  }
+  // Discard can't undo it either: still true, still whole.
+  await button(page, 'Cancel').click();
+  await answer(page, 'Discard changes?', 'Discard');
+  await answer(page, 'Your project may have been saved', 'OK');
+  expect(await state()).toEqual([1, 2, 2]);
+
+  // The same again, but the connection is back by the time they discard: nothing is left.
+  await sql(page, `delete from projects where user_id = '${a.id}' returning id`);
+  await sql(page, `delete from storage.objects where owner = '${a.id}' returning id`);
+  await button(page, 'Next').click();
+  await field(page, 'Title').fill('Half');
+  await loseReply(page, `${REST}project_photos*`, 'POST');
+  await button(page, 'Save project').click();
+  await answer(page, 'Your project may have been saved', 'OK');
+  expect(await state()).toEqual([1, 2, 2]);
+  cut = false;
+  await button(page, 'Cancel').click();
+  await answer(page, 'Discard changes?', 'Discard');
+  await expect.poll(state).toEqual([0, 0, 0]);
+
+  // And when they tap Save again instead: one project, whole.
+  await button(page, 'Next').click();
+  await field(page, 'Title').fill('Whole');
+  cut = true;
+  await loseReply(page, `${REST}project_photos*`, 'POST');
+  await button(page, 'Save project').click();
+  await answer(page, 'Your project may have been saved', 'OK');
+  cut = false;
+  await button(page, 'Save project').click();
+  await saved(page);
+  expect(await state()).toEqual([1, 2, 2]);
+});
+
+test('create: an upload whose reply was lost isn’t stored twice', async ({ page }) => {
+  const a = await start(page);
+  await newProject(page, 2);
+  await field(page, 'Title').fill('Up');
+  await loseReply(page, '**/storage/v1/object/project-photos/**', 'POST');
+  await button(page, 'Save project').click();
+  await answer(page, 'Your project wasn’t saved', 'OK');
+  expect([await projects(page, a.id), await files(page, a.id)]).toEqual([[], 0]);
+  await button(page, 'Save project').click();
+  await saved(page);
+  expect([(await photoRows(page, a.id)).length, await files(page, a.id)]).toEqual([2, 2]);
+});
+
+test('a craft that is already there is picked, not refused', async ({ page }) => {
+  await start(page, { projects: 1 });
+  await openProject(page, 'Edit project');
+  await button(page, /^Craft: /).click();
+  await loseReply(page, `${REST}craft_types*`, 'POST');
+  await page.getByLabel('Not in the list? Add your own').fill('Nalbinding');
+  await button(page, 'Add').click();
+  await expect(page.getByText(/That craft wasn’t added/)).toBeVisible();
+  await button(page, 'Add').click();
+  await expect(button(page, 'Craft: Nalbinding')).toBeVisible();
+});
+
+test('after saving: add what you used, then the journal', async ({ page }) => {
+  const a = await start(page);
+  await newProject(page, 1);
+  await field(page, 'Title').fill('Bluebird');
+  await field(page, 'Made for').fill('Mom');
+  await button(page, 'Save project').click();
+  await saved(page);
+  await button(page, 'Add what you used').click();
+  await expect(button(page, 'Cancel')).toBeVisible();
+  await sql(page, `with m as (insert into materials (user_id, material_type, brand, color_name, color_code) values
+    ('${a.id}', 'thread/floss', 'DMC', 'Navy', '336'), ('${a.id}', 'yarn', 'Malabrigo', 'Teal', null), ('${a.id}', 'hook', 'Clover', null, null) returning id)
+    insert into project_materials (project_id, material_id) select p.id, m.id from m, projects p where p.user_id = '${a.id}' returning id`);
+  await button(page, 'Cancel').click();
+  await expect(page.getByText('DMC 336, Navy')).toBeVisible();
+  await expect(page.getByText('Malabrigo, Teal')).toBeVisible();
+  for (const label of ['Thread or floss', 'Yarn', 'Needle or hook']) await expect(page.getByText(label, { exact: true }).filter({ visible: true })).toHaveCount(1);
+  await expect(button(page, 'Add another')).toBeVisible();
+  await button(page, 'Done').click();
+  await expect(page.getByRole('tab', { name: /journal/i })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByText('Bluebird')).toBeVisible();
+});
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`after saving: the tag's swing with motion ${reducedMotion}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await start(page);
+    await newProject(page, 1);
+    await field(page, 'Title').fill('Bluebird');
+    await field(page, 'Made for').fill('Mom');
+    await page.evaluate(() => {
+      const seen: number[] = ((window as any).__angles = []);
+      const look = () => {
+        const tag = document.querySelector('[data-testid=saved-tag]');
+        if (tag) seen.push(Number(/rotate\(([-\d.e]+)deg/.exec((tag as HTMLElement).style.transform)?.[1] ?? 0));
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await button(page, 'Save project').click();
+    await saved(page);
+    await page.waitForTimeout(1200);
+    const angles: number[] = await page.evaluate(() => (window as any).__angles);
+    expect(angles.length).toBeGreaterThan(5);
+    expect(angles.at(-1)).toBeCloseTo(0);
+    if (reducedMotion === 'reduce') expect(angles.every((v) => v === 0)).toBe(true);
+    else expect(Math.max(...angles)).toBeGreaterThan(3);
+  });
+}
 
 for (const timezoneId of ['Asia/Tokyo', 'America/Denver', 'Pacific/Auckland']) {
   test.describe(timezoneId, () => {
@@ -285,12 +558,133 @@ test('photos: whatever fails stays pending, with one cover and no duplicates', a
   expect([(await photoRows(page, a.id)).length, await covers(), await files(page, a.id)]).toEqual([2, 1, 2]);
 });
 
+test('photos: a lost reply can’t add a photo twice', async ({ page }) => {
+  const a = await start(page, { projects: 1 });
+  const count = async () => [(await photoRows(page, a.id)).length, await files(page, a.id)];
+  await openProject(page, 'Edit photos');
+  await addPhotos(page, 1);
+  // Lost, but readable: it counts as added.
+  await loseReply(page, `${REST}project_photos*`, 'POST');
+  await button(page, 'Save').click();
+  await expect(detail(page)).toBeVisible();
+  expect(await count()).toEqual([4, 4]);
+
+  // Lost, and it can't be read back: the next Save finds it there.
+  await button(page, 'Edit photos').click();
+  await addPhotos(page, 1);
+  await loseReply(page, `${REST}project_photos*`, 'POST');
+  let restore = await fail(page, `${REST}project_photos*`, ['GET', 'DELETE']);
+  await button(page, 'Save').click();
+  await expect(native(page, 'Some changes weren’t saved')).toBeVisible({ timeout: 15_000 });
+  await answer(page, 'Some changes weren’t saved', 'OK');
+  expect(await count()).toEqual([5, 5]);
+  await restore();
+  await button(page, 'Save').click();
+  await expect(detail(page)).toBeVisible();
+  expect(await count()).toEqual([5, 5]);
+  expect((await photoRows(page, a.id)).map((r) => [r.is_cover, r.sort_order])).toEqual([[true, 0], [false, 1], [false, 2], [false, 3], [false, 4]]);
+
+  // The same, but they leave without it: it is taken back out.
+  await button(page, 'Edit photos').click();
+  await addPhotos(page, 1);
+  await loseReply(page, `${REST}project_photos*`, 'POST');
+  restore = await fail(page, `${REST}project_photos*`, ['GET']);
+  await button(page, 'Save').click();
+  await expect(native(page, 'Some changes weren’t saved')).toBeVisible({ timeout: 15_000 });
+  await answer(page, 'Some changes weren’t saved', 'OK');
+  expect(await count()).toEqual([6, 6]);
+  await restore();
+  await button(page, 'Cancel').click();
+  await answer(page, 'Discard changes?', 'Discard');
+  await expect.poll(count).toEqual([5, 5]);
+});
+
+test('photos: one deleted on another device is explained, and the rest can be saved', async ({ page }) => {
+  const a = await start(page, { projects: 1 });
+  const [one, two, three] = (await photoRows(page, a.id)).map((r) => r.url);
+  await openProject(page, 'Edit photos');
+  await addPhotos(page, 1);
+  await sql(page, `delete from project_photos where storage_url = '${two}' returning id`);
+  await button(page, 'Photo, 2 of 4').click();
+  await button(page, 'Make cover').click();
+  await button(page, 'Save').click();
+  await expect(native(page, 'A photo is no longer there')).toContainText('deleted on another device');
+  await answer(page, 'A photo is no longer there', 'OK');
+  await expect(button(page, /^(Cover photo|Photo), \d of 3$/)).toHaveCount(3);
+  await button(page, 'Photo, 2 of 3').click();
+  await button(page, 'Make cover').click();
+  await button(page, 'Save').click();
+  await expect(detail(page)).toBeVisible();
+  const rows = await photoRows(page, a.id);
+  expect(rows.map((r) => [r.is_cover, r.sort_order])).toEqual([[true, 0], [false, 1], [false, 2]]);
+  expect(rows.slice(0, 2).map((r) => r.url)).toEqual([three, one]);
+});
+
+/** Larger text, as set in the phone's settings. */
+const largerText = (page: Page) => page.evaluate(() => {
+  document.querySelectorAll<HTMLElement>('*').forEach((e) => {
+    if (e.dataset.big || (!Array.from(e.childNodes).some((c) => c.nodeType === 3 && c.textContent!.trim()) && !/INPUT|TEXTAREA/.test(e.tagName))) return;
+    const { fontSize, lineHeight } = getComputedStyle(e);
+    e.dataset.big = '1';
+    e.style.fontSize = `${parseFloat(fontSize) * 1.3}px`;
+    if (parseFloat(lineHeight)) e.style.lineHeight = `${parseFloat(lineHeight) * 1.3}px`;
+  });
+});
+/** Buttons and text that stick out sideways, other than in a row that scrolls. */
+const sticksOut = (page: Page) => page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('[role=button],[role=heading],input,textarea')).filter((e) => {
+  const r = e.getBoundingClientRect();
+  return r.width > 0 && !e.closest('[aria-label^="People you"]') && (r.left < -1 || r.right > innerWidth + 1);
+}).map((e) => e.getAttribute('aria-label') ?? e.innerText));
+
+for (const [name, h, big] of [['keyboard', 300, false], ['bigtext', 568, true]] as const) {
+  test(`small screens: forms with ${name} at 320`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    const a = await start(page);
+    await sql(page, `insert into projects (user_id, title, made_for) values ('${a.id}', 'P1', 'Mom'), ('${a.id}', 'P2', 'Grandmother Wilhelmina') returning id`);
+    await page.reload();
+    const look = async (n: string) => {
+      if (big) await largerText(page);
+      await page.waitForTimeout(450);
+      await page.screenshot({ path: `e2e/shots/forms-${name}-${n}.png` });
+      expect(await sticksOut(page)).toEqual([]);
+    };
+    await button(page, /Add project/).click();
+    await page.setViewportSize({ width: 320, height: h });
+    await look('add-photos-empty');
+    await page.evaluate(() => { (window as any).__picker = { count: 2 }; });
+    await button(page, 'Choose from library').click();
+    await look('add-photos');
+    await button(page, 'Next').click();
+    await expect(field(page, 'Made for')).toBeVisible();
+    await look('details-top');
+    await field(page, 'Title').fill('Shawl for a very long winter by the sea');
+    await field(page, 'Made for').click();
+    await look('made-for');
+    await button(page, 'Grandmother Wilhelmina').click();
+    await button(page, 'Finished').click();
+    await button(page, 'Not sure').scrollIntoViewIfNeeded();
+    await look('finish');
+    await button(page, 'Pick a day').click();
+    await look('date');
+    await button(page, 'Done').click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await button(page, 'Save project').click();
+    await saved(page);
+    await page.waitForTimeout(700);
+    await look('saved');
+    await button(page, 'See it in my journal').click();
+    await expect(page.getByRole('tab', { name: /journal/i })).toBeVisible();
+  });
+}
+
 for (const [w, h] of [[320, 568], [390, 844], [430, 932]]) {
   test(`pictures: forms at ${w}`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
     const shot = async (n: string) => { await page.waitForTimeout(450); await page.screenshot({ path: `e2e/shots/forms-${w}-${n}.png` }); };
-    await start(page);
-    await button(page, /Add your first project|Start your first project/).click();
+    const a = await start(page);
+    await sql(page, `insert into projects (user_id, title, made_for) values ('${a.id}', 'P1', 'Mom'), ('${a.id}', 'P2', 'Grandpa Lou') returning id`);
+    await page.reload();
+    await button(page, /Add project/).click();
     await shot('add-photos-empty');
     await page.evaluate(() => { (window as any).__picker = { count: 5 }; });
     await button(page, 'Choose from library').click();
@@ -316,8 +710,30 @@ for (const [w, h] of [[320, 568], [390, 844], [430, 932]]) {
     await button(page, 'Save project').scrollIntoViewIfNeeded();
     await shot('details-end');
     await button(page, 'Clear Finished').click();
+    await button(page, 'Mom').click();
+    await button(page, 'Finished').click();
+    await button(page, 'Not sure').scrollIntoViewIfNeeded();
+    await shot('finish');
     await button(page, 'Save project').click();
-    await expect(page.getByText('Project saved')).toBeVisible();
+    await saved(page);
+    await page.waitForTimeout(700);
     await shot('saved');
+    await sql(page, `with m as (insert into materials (user_id, material_type, brand, name, color_name, color_code) values
+      ('${a.id}', 'thread/floss', 'DMC', null, 'Navy', '336'), ('${a.id}', 'yarn', 'Malabrigo', 'Rios', 'Teal Feather', null) returning id)
+      insert into project_materials (project_id, material_id) select p.id, m.id from m, projects p where p.user_id = '${a.id}' and p.title like 'Shawl%' returning id`);
+    await button(page, 'Add what you used').click();
+    await button(page, 'Cancel').click();
+    await expect(button(page, 'Add another')).toBeVisible();
+    await shot('used');
+    await button(page, 'See it in my journal').click();
+    await sql(page, `delete from projects where user_id = '${a.id}' returning id`);
+    await page.reload();
+    await newProject(page, 0);
+    await field(page, 'Title').fill('Bluebird');
+    await field(page, 'Made for').fill('Mom');
+    await button(page, 'Save project').click();
+    await saved(page);
+    await page.waitForTimeout(700);
+    await shot('saved-no-photo');
   });
 }

@@ -41,14 +41,20 @@ export default function EditProjectScreen({ route, navigation }: Props) {
   }, [projectId]);
   useEffect(() => { load(); }, [load]);
 
-  async function save(row: ProjectRow) {
+  /** Sends only what was changed here, so this copy can't undo something newer from another device. */
+  async function save(_row: ProjectRow, changed: Partial<ProjectRow>) {
     // Asking for the row back shows whether anything was really updated.
-    const { data, error } = await supabase.from('projects').update(row).eq('id', projectId).select('id');
-    if (error) return 'Your changes are still here. Check your connection and try again.';
+    const { data, error } = await supabase.from('projects').update(changed).eq('id', projectId).select('id');
+    if (error) {
+      // No code means no answer from the server. The changes may be there all the same.
+      const { data: now } = error.code ? { data: null } : await (supabase.from('projects') as any).select(Object.keys(changed).join(', ')).eq('id', projectId).maybeSingle();
+      if (now && Object.entries(changed).every(([key, value]) => now[key] === value)) return null;
+      return 'Your changes are still here. Check your connection and try again.';
+    }
     return data.length ? null : 'It may have been deleted on another device.';
   }
 
-  if (initial) return <ProjectForm screenTitle="Edit project" initial={initial} onSave={save} onSaved={() => navigation.goBack()} />;
+  if (initial) return <ProjectForm screenTitle="Edit project" initial={initial} projectId={projectId} onSave={save} onSaved={() => navigation.goBack()} />;
 
   return (
     <View style={styles.container}>

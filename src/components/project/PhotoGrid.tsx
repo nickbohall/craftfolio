@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ActionSheetIOS, Alert, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as Crypto from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../../constants/colors';
@@ -10,20 +11,21 @@ import { Button, Sheet, Tag } from '../ui';
 const mascot = require('../../../assets/images/mascot-icon.png');
 const GAP = 10;
 
-/** `key` must be unique: the same photo can be added twice. */
+/** `key` is the photo's id in the database. A new photo gets one when it is picked and keeps it on every try. */
 export type GridPhoto = { key: string; uri: string; unsaved?: boolean };
 type Props<T extends GridPhoto> = {
   photos: T[];
   onChange: (update: (photos: T[]) => T[]) => void;
   onAdd: (uris: string[]) => void;
   disabled?: boolean;
+  /** Shown under the buttons while there are no photos. */
+  emptyAction?: React.ReactNode;
 };
 
-let lastKey = 0;
-export const newPhotoKey = () => `new-${++lastKey}`;
+export const newPhoto = (uri: string): GridPhoto => ({ key: Crypto.randomUUID(), uri });
 
 /** The photos of a project: cover first and large. Tapping one opens its actions. */
-export function PhotoGrid<T extends GridPhoto>({ photos, onChange, onAdd, disabled }: Props<T>) {
+export function PhotoGrid<T extends GridPhoto>({ photos, onChange, onAdd, disabled, emptyAction }: Props<T>) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [pickedKey, setPickedKey] = useState<string | null>(null);
@@ -46,7 +48,7 @@ export function PhotoGrid<T extends GridPhoto>({ photos, onChange, onAdd, disabl
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, quality: 0.8 });
       if (!result.canceled) onAdd(result.assets.map((a) => a.uri));
     } catch {
-      Alert.alert(from === 'camera' ? 'Could not open the camera' : 'Could not open your photos', 'Please try again.');
+      Alert.alert(from === 'camera' ? 'Couldn’t open the camera' : 'Couldn’t open your photos', 'Please try again.');
     }
   }
 
@@ -83,11 +85,12 @@ export function PhotoGrid<T extends GridPhoto>({ photos, onChange, onAdd, disabl
   if (photos.length === 0) {
     return (
       <ScrollView contentContainerStyle={[styles.empty, { paddingBottom: insets.bottom + Space.xxl }]}>
-        <Image source={mascot} style={styles.mascot} resizeMode="contain" />
-        <Text style={styles.emptyTitle}>Show off what you made</Text>
+        <Image source={mascot} style={[styles.mascot, height < 640 && styles.mascotSmall]} resizeMode="contain" />
+        <Text style={styles.emptyTitle}>Add some photos</Text>
         <Text style={styles.emptyText}>The first photo is the cover. You can add more, or change them, any time.</Text>
         <Button label="Choose from library" icon="images-outline" onPress={() => choose('library')} disabled={disabled} style={styles.emptyButton} />
         <Button label="Take photo" icon="camera-outline" kind="quiet" onPress={() => choose('camera')} disabled={disabled} style={styles.emptyButton} />
+        {emptyAction}
       </ScrollView>
     );
   }
@@ -141,6 +144,7 @@ export function PhotoGrid<T extends GridPhoto>({ photos, onChange, onAdd, disabl
 const styles = StyleSheet.create({
   empty: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: GUTTER + 12, paddingTop: Space.lg },
   mascot: { width: 132, height: 132, alignSelf: 'center', marginBottom: Space.md },
+  mascotSmall: { width: 96, height: 96 },
   emptyTitle: { ...Typography.sectionTitle, fontSize: 23, lineHeight: 29, textAlign: 'center' },
   emptyText: { ...Typography.body, color: Colors.textSecondary, textAlign: 'center', marginTop: 6, marginBottom: Space.xl },
   emptyButton: { alignSelf: 'center', width: '100%', maxWidth: 340, marginBottom: Space.md },
