@@ -8,9 +8,11 @@ import {
   StyleSheet,
   KeyboardAvoidingView,
   Platform,
+  Alert,
 } from 'react-native';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { signUpWithEmail, signInWithGoogle } from '../../lib/supabase';
+import { signUpWithEmail, signInWithGoogle, signInWithApple } from '../../lib/supabase';
 import { Colors } from '../../constants/colors';
 import { validateSignUp } from '../../lib/validation';
 
@@ -38,6 +40,16 @@ export default function SignUpScreen({ navigation }: Props) {
     }
   }
 
+  async function handleAppleSignIn() {
+    setError('');
+    try {
+      await signInWithApple();
+    } catch (e: any) {
+      if (e?.code === 'ERR_REQUEST_CANCELED') return;
+      setError(e.message || 'Failed to sign in with Apple.');
+    }
+  }
+
   async function handleSignUp() {
     const validationErrors = validateSignUp(email, password, displayName);
     if (validationErrors) {
@@ -48,7 +60,14 @@ export default function SignUpScreen({ navigation }: Props) {
     setError('');
     setLoading(true);
     try {
-      await signUpWithEmail(email, password, displayName);
+      const { session } = await signUpWithEmail(email, password, displayName);
+      if (!session) {
+        Alert.alert(
+          'Check your email',
+          `We sent a confirmation link to ${email.trim()}. Open it, then sign in.`,
+          [{ text: 'OK', onPress: () => navigation.navigate('SignIn') }],
+        );
+      }
     } catch (e: any) {
       setError(e.message || 'Failed to create account.');
     } finally {
@@ -117,6 +136,16 @@ export default function SignUpScreen({ navigation }: Props) {
           <Text style={styles.dividerText}>or</Text>
           <View style={styles.dividerLine} />
         </View>
+
+        {Platform.OS === 'ios' && (
+          <AppleAuthentication.AppleAuthenticationButton
+            buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_UP}
+            buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+            cornerRadius={24}
+            style={styles.appleButton}
+            onPress={handleAppleSignIn}
+          />
+        )}
 
         <TouchableOpacity
           style={[styles.googleButton, googleLoading && styles.buttonDisabled]}
@@ -219,6 +248,11 @@ const styles = StyleSheet.create({
     marginHorizontal: 12,
     color: Colors.textSecondary,
     fontSize: 14,
+  },
+  appleButton: {
+    height: 52,
+    alignSelf: 'stretch',
+    marginBottom: 12,
   },
   googleButton: {
     flexDirection: 'row',

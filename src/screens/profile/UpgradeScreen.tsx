@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   View,
   Text,
@@ -12,12 +12,17 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../constants/colors';
 import { usePremium } from '../../hooks/usePremium';
+import { track } from '../../lib/analytics';
 
 const TERMS_URL = 'https://www.getcraftfolio.com/terms';
 const PRIVACY_URL = 'https://www.getcraftfolio.com/privacy';
 
 export default function UpgradeScreen({ navigation }: any) {
   const { isPremium, loading, purchase, restore } = usePremium();
+
+  useEffect(() => {
+    track('upgrade_viewed');
+  }, []);
 
   const handlePurchase = async () => {
     try {

@@ -28,6 +28,8 @@ import { getMaterialDisplayName } from '../../lib/materialUtils';
 import { getMaterialBadgeColors } from '../../lib/materialColors';
 import { getDefaultStashUnit, isNeedleType } from '../../lib/validation';
 import type { MaterialType } from '../../lib/validation';
+import { track } from '../../lib/analytics';
+import { extractStoragePath } from '../../lib/storagePaths';
 
 const mascotIcon = require('../../../assets/images/mascot-icon.png');
 
@@ -188,9 +190,18 @@ export default function ProjectDetailScreen() {
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            await supabase.from('project_materials').delete().eq('project_id', projectId);
-            await supabase.from('project_photos').delete().eq('project_id', projectId);
-            await supabase.from('projects').delete().eq('id', projectId);
+            const paths = (project?.project_photos ?? [])
+              .map((photo) => extractStoragePath(photo.storage_url))
+              .filter((path): path is string => path !== null);
+            // Photo and material rows are removed with the project (on delete cascade).
+            const { error } = await supabase.from('projects').delete().eq('id', projectId);
+            if (error) {
+              Alert.alert('Could not delete project', 'Please check your connection and try again.');
+              return;
+            }
+            if (paths.length > 0) {
+              await supabase.storage.from('project-photos').remove(paths);
+            }
             navigation.goBack();
           },
         },
@@ -204,6 +215,7 @@ export default function ProjectDetailScreen() {
       return;
     }
     const url = `https://getcraftfolio.com/p/${projectId}`;
+    track('project_shared');
     Share.share({ message: `Check out what I made: ${url}`, url });
   }
 

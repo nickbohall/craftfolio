@@ -3,6 +3,11 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+
+const DAILY_SCAN_LIMIT = 50;
+const MAX_BASE64_LENGTH = 7_000_000; // ~5 MB image; the app sends well under 1 MB
+const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 const EMPTY_RESULT = {
   brand: null,
@@ -15,14 +20,21 @@ const EMPTY_RESULT = {
   needle_size_us: null,
 };
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
+const ALLOWED_ORIGINS = ["https://getcraftfolio.com", "https://www.getcraftfolio.com"];
+
+function getCorsHeaders(req: Request) {
+  const origin = req.headers.get("Origin") ?? "";
+  return {
+    "Access-Control-Allow-Origin": ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0],
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  };
+}
 
 Deno.serve(async (req: Request) => {
+  const cors = getCorsHeaders(req);
+
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+    return new Response("ok", { headers: cors });
   }
 
   try {
@@ -31,7 +43,7 @@ Deno.serve(async (req: Request) => {
     if (!authHeader) {
       return new Response(JSON.stringify(EMPTY_RESULT), {
         status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        headers: { ...cors, "Content-Type": "application/json" },
       });
     }
 
@@ -42,15 +54,32 @@ Deno.serve(async (req: Request) => {
     if (authError || !user) {
       return new Response(JSON.stringify(EMPTY_RESULT), {
         status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        headers: { ...cors, "Content-Type": "application/json" },
       });
     }
 
     const { image_base64, mime_type } = await req.json();
-    if (!image_base64 || !mime_type) {
+    if (
+      typeof image_base64 !== "string" || image_base64.length === 0 ||
+      image_base64.length > MAX_BASE64_LENGTH || !ALLOWED_MIME_TYPES.includes(mime_type)
+    ) {
       return new Response(JSON.stringify(EMPTY_RESULT), {
         status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        headers: { ...cors, "Content-Type": "application/json" },
+      });
+    }
+
+    // Scanning is a Pro feature with a daily cap. Both are enforced here, not just in the app.
+    const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+    const { data: profile } = await admin.from("users").select("is_paid").eq("id", user.id).maybeSingle();
+    const { data: withinLimit, error: limitError } = profile?.is_paid === true
+      ? await admin.rpc("consume_scan", { p_user_id: user.id, p_daily_limit: DAILY_SCAN_LIMIT })
+      : { data: false, error: null };
+    if (limitError) console.error("consume_scan failed:", limitError.message);
+    if (!withinLimit) {
+      return new Response(JSON.stringify(EMPTY_RESULT), {
+        status: 200,
+        headers: { ...cors, "Content-Type": "application/json" },
       });
     }
 
@@ -104,20 +133,20 @@ Return ONLY a JSON object with these fields. Use null for any field you cannot c
       console.error("Anthropic API error:", response.status, errBody);
       return new Response(JSON.stringify(EMPTY_RESULT), {
         status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        headers: { ...cors, "Content-Type": "application/json" },
       });
     }
 
     const data = await response.json();
     const text = data?.content?.[0]?.text ?? "";
-    console.log("Claude response text:", text);
+    // Omit response body from logs in production
 
     // Extract JSON from response (handle markdown code blocks)
     const jsonMatch = text.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
       return new Response(JSON.stringify(EMPTY_RESULT), {
         status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        headers: { ...cors, "Content-Type": "application/json" },
       });
     }
 
@@ -136,12 +165,12 @@ Return ONLY a JSON object with these fields. Use null for any field you cannot c
 
     return new Response(JSON.stringify(result), {
       status: 200,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
+      headers: { ...cors, "Content-Type": "application/json" },
     });
   } catch {
     return new Response(JSON.stringify(EMPTY_RESULT), {
       status: 200,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
+      headers: { ...cors, "Content-Type": "application/json" },
     });
   }
 });

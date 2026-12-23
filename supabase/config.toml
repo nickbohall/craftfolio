@@ -87,3 +87,7 @@ deno_version = 2
 enabled = true
 port = 54327
 backend = "postgres"
+
+# Also receives RevenueCat's webhook, which has no Supabase JWT. See the function's header.
+[functions.sync-premium]
+verify_jwt = false
