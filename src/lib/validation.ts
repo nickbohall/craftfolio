@@ -55,21 +55,25 @@ export function validateProjectDetails(title: string): string | null {
   return null;
 }
 
-export type MaterialType = 'yarn' | 'thread/floss' | 'needle' | 'fabric' | 'other';
+import type { MaterialType } from '../types/database';
+
+export type { MaterialType };
 
 export function getDefaultStashUnit(type: MaterialType | null): string | null {
   switch (type) {
     case 'yarn': return 'skeins';
     case 'thread/floss': return 'skeins';
     case 'fabric': return 'yards';
+    case 'resin':
     case 'other': return 'pieces';
-    case 'needle': return null;
+    case 'needle':
+    case 'hook': return null;
     default: return null;
   }
 }
 
 export function isNeedleType(type: MaterialType | null): boolean {
-  return type === 'needle';
+  return type === 'needle' || type === 'hook';
 }
 
 /** Fields that should be visible for each material type */
@@ -80,9 +84,11 @@ export function getVisibleFields(type: MaterialType | null): string[] {
     case 'thread/floss':
       return ['brand', 'color_name', 'color_code', 'fiber_content', 'notes'];
     case 'needle':
+    case 'hook':
       return ['needle_type', 'needle_size_mm', 'needle_size_us', 'needle_material', 'cable_length_inches'];
     case 'fabric':
       return ['brand', 'color_name', 'fiber_content', 'notes'];
+    case 'resin':
     case 'other':
       return ['brand', 'color_name', 'notes'];
     default:

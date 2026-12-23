@@ -47,6 +47,20 @@ Deno.serve(async (req: Request) => {
     // Use service role client for admin operations
     const adminClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
+    // Delete stored photos first: once the account is gone nothing points at them.
+    // Files live in a flat folder per user: project-photos/<userId>/<file>.
+    const bucket = adminClient.storage.from("project-photos");
+    while (true) {
+      const { data: files, error: listError } = await bucket.list(userId, { limit: 100 });
+      if (listError) throw listError;
+      if (!files || files.length === 0) break;
+      const { data: removed, error: removeError } = await bucket.remove(
+        files.map((f: { name: string }) => `${userId}/${f.name}`),
+      );
+      if (removeError) throw removeError;
+      if (!removed || removed.length === 0) throw new Error("Could not remove stored photos");
+    }
+
     // Delete in dependency order: join tables first, then parents
 
     // 1. Get all project IDs for this user
@@ -92,7 +106,7 @@ Deno.serve(async (req: Request) => {
     // 7. Delete auth user via admin API
     const { error: deleteAuthError } = await adminClient.auth.admin.deleteUser(userId);
     if (deleteAuthError) {
-      console.error("Failed to delete auth user:", deleteAuthError);
+      throw deleteAuthError;
     }
 
     return new Response(

@@ -25,6 +25,23 @@ export type Database = {
   }
   public: {
     Tables: {
+      app_events: {
+        Row: {
+          app_version: string | null
+          created_at: string
+          id: number
+          name: string
+          platform: string | null
+          user_id: string
+        }
+        Insert: {
+          app_version?: string | null
+          name: string
+          platform?: string | null
+        }
+        Update: never
+        Relationships: []
+      }
       craft_types: {
         Row: {
           created_at: string

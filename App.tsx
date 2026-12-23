@@ -14,6 +14,7 @@ import * as Linking from 'expo-linking';
 import { useAuth, AuthProvider } from './src/hooks/useAuth';
 import { supabase } from './src/lib/supabase';
 import { PremiumProvider } from './src/hooks/usePremium';
+import { track } from './src/lib/analytics';
 import { Colors } from './src/constants/colors';
 import SignInScreen from './src/screens/auth/SignInScreen';
 import SignUpScreen from './src/screens/auth/SignUpScreen';
@@ -116,6 +117,11 @@ export default function App() {
 
 function AppContent() {
   const { session, loading, isNewUser } = useAuth();
+  const userId = session?.user.id;
+
+  useEffect(() => {
+    if (!loading && userId) track('app_open');
+  }, [loading, userId]);
 
   useEffect(() => {
     const handleDeepLink = async (event: { url: string }) => {

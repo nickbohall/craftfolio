@@ -28,6 +28,8 @@ import { getMaterialDisplayName } from '../../lib/materialUtils';
 import { getMaterialBadgeColors } from '../../lib/materialColors';
 import { getDefaultStashUnit, isNeedleType } from '../../lib/validation';
 import type { MaterialType } from '../../lib/validation';
+import { track } from '../../lib/analytics';
+import { extractStoragePath } from '../../lib/storagePaths';
 
 const mascotIcon = require('../../../assets/images/mascot-icon.png');
 
@@ -188,9 +190,15 @@ export default function ProjectDetailScreen() {
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
+            const paths = (project?.project_photos ?? [])
+              .map((photo) => extractStoragePath(photo.storage_url))
+              .filter((path): path is string => path !== null);
             await supabase.from('project_materials').delete().eq('project_id', projectId);
             await supabase.from('project_photos').delete().eq('project_id', projectId);
             await supabase.from('projects').delete().eq('id', projectId);
+            if (paths.length > 0) {
+              await supabase.storage.from('project-photos').remove(paths);
+            }
             navigation.goBack();
           },
         },
@@ -204,6 +212,7 @@ export default function ProjectDetailScreen() {
       return;
     }
     const url = `https://getcraftfolio.com/p/${projectId}`;
+    track('project_shared');
     Share.share({ message: `Check out what I made: ${url}`, url });
   }
 

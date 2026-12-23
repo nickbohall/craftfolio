@@ -6,6 +6,7 @@ import {
   restorePurchases,
 } from '../lib/revenuecat';
 import { supabase } from '../lib/supabase';
+import { track } from '../lib/analytics';
 import { useAuth } from './useAuth';
 
 type PremiumContextType = {
@@ -48,8 +49,8 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
         const dbPaid = data?.is_paid === true;
         if (!cancelled) setIsPremium(dbPaid);
 
-        // RevenueCat can only UPGRADE Supabase (false -> true), never downgrade.
-        // Supabase is_paid is the source of truth.
+        // Either source unlocks premium. The client can't write is_paid; the server sets it
+        // after checking the purchase with RevenueCat (see scan-material-label).
         let rcPaid = false;
         try {
           rcPaid = await checkPremiumStatus();
@@ -58,11 +59,7 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
         }
         if (__DEV__) console.log('[Premium] RC hasPremium:', rcPaid, '| DB is_paid:', dbPaid, '| resolved isPremium:', dbPaid || rcPaid);
 
-        if (rcPaid && !dbPaid) {
-          if (__DEV__) console.log('[Premium] RC says paid but DB says not — upgrading DB');
-          await supabase.from('users').update({ is_paid: true }).eq('id', user.id);
-          if (!cancelled) setIsPremium(true);
-        }
+        if (rcPaid && !cancelled) setIsPremium(true);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -70,20 +67,16 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
     return () => { cancelled = true; };
   }, [user?.id]);
 
-  const updateDatabase = useCallback(async () => {
-    if (!user) return;
-    await supabase.from('users').update({ is_paid: true }).eq('id', user.id);
-  }, [user]);
-
   const purchase = useCallback(async () => {
     try {
       if (__DEV__) console.log('[Premium] purchase() called');
       setLoading(true);
+      track('purchase_started');
       const result = await purchasePremium();
       if (__DEV__) console.log('[Premium] purchasePremium returned:', result);
       if (result === 'success') {
         setIsPremium(true);
-        await updateDatabase();
+        track('purchase_completed');
       } else if (result === 'pending') {
         Alert.alert(
           'Payment processing',
@@ -93,12 +86,12 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
       // 'not_entitled' → silent (user canceled or no offering)
     } catch (e: any) {
       if (__DEV__) console.log('[Premium] purchase error:', e?.code, e?.message, e);
-      // TODO(debug): remove re-throw before release — added so UpgradeScreen can Alert errors
-      throw e;
+      // Backing out of the store sheet isn't an error; UpgradeScreen alerts on anything else.
+      if (!e?.userCancelled) throw e;
     } finally {
       setLoading(false);
     }
-  }, [updateDatabase]);
+  }, []);
 
   const restore = useCallback(async () => {
     try {
@@ -106,7 +99,6 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
       const result = await restorePurchases();
       if (result === 'success') {
         setIsPremium(true);
-        await updateDatabase();
         Alert.alert('Restored', 'Your premium access has been restored.');
       } else if (result === 'pending') {
         Alert.alert(
@@ -121,7 +113,7 @@ export function PremiumProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [updateDatabase]);
+  }, []);
 
   const devToggle = useCallback(() => {
     setIsPremium((prev) => {

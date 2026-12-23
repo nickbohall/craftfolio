@@ -30,6 +30,7 @@ import { getMaterialBadgeColors } from '../../lib/materialColors';
 import { getDefaultStashUnit, isNeedleType } from '../../lib/validation';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useUnsavedChanges } from '../../hooks/useUnsavedChanges';
+import { track } from '../../lib/analytics';
 import type { MaterialType, YarnWeight, NeedleType, NeedleMaterial } from '../../types/database';
 
 type RootStackParamList = {
@@ -378,6 +379,8 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
         setScanning(false);
         return;
       }
+
+      track('label_scanned');
 
       // Pre-fill fields from scan results
       if (data.material_type) {

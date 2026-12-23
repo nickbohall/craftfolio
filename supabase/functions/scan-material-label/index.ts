@@ -3,6 +3,33 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const REVENUECAT_API_KEY = Deno.env.get("REVENUECAT_API_KEY") ?? "";
+
+const ENTITLEMENT_ID = "premium";
+const DAILY_SCAN_LIMIT = 50;
+const MAX_BASE64_LENGTH = 7_000_000; // ~5 MB image; the app sends well under 1 MB
+const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+/** Asks RevenueCat directly, so a client can't claim a purchase it didn't make. */
+async function hasEntitlement(userId: string): Promise<boolean> {
+  if (!REVENUECAT_API_KEY) {
+    console.error("REVENUECAT_API_KEY is not set; cannot verify purchases");
+    return false;
+  }
+  const res = await fetch(
+    `https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(userId)}`,
+    { headers: { Authorization: `Bearer ${REVENUECAT_API_KEY}` } },
+  );
+  if (!res.ok) {
+    console.error("RevenueCat lookup failed:", res.status);
+    return false;
+  }
+  const entitlement = (await res.json())?.subscriber?.entitlements?.[ENTITLEMENT_ID];
+  if (!entitlement) return false;
+  // Lifetime purchases have no expiry date.
+  return entitlement.expires_date === null || new Date(entitlement.expires_date) > new Date();
+}
 
 const EMPTY_RESULT = {
   brand: null,
@@ -54,7 +81,29 @@ Deno.serve(async (req: Request) => {
     }
 
     const { image_base64, mime_type } = await req.json();
-    if (!image_base64 || !mime_type) {
+    if (
+      typeof image_base64 !== "string" || image_base64.length === 0 ||
+      image_base64.length > MAX_BASE64_LENGTH || !ALLOWED_MIME_TYPES.includes(mime_type)
+    ) {
+      return new Response(JSON.stringify(EMPTY_RESULT), {
+        status: 200,
+        headers: { ...cors, "Content-Type": "application/json" },
+      });
+    }
+
+    // Scanning is a Pro feature with a daily cap. Both are enforced here, not just in the app.
+    const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+    const { data: profile } = await admin.from("users").select("is_paid").eq("id", user.id).maybeSingle();
+    let isPaid = profile?.is_paid === true;
+    if (!isPaid && await hasEntitlement(user.id)) {
+      isPaid = true;
+      await admin.from("users").update({ is_paid: true }).eq("id", user.id);
+    }
+    const { data: withinLimit, error: limitError } = isPaid
+      ? await admin.rpc("consume_scan", { p_user_id: user.id, p_daily_limit: DAILY_SCAN_LIMIT })
+      : { data: false, error: null };
+    if (limitError) console.error("consume_scan failed:", limitError.message);
+    if (!withinLimit) {
       return new Response(JSON.stringify(EMPTY_RESULT), {
         status: 200,
         headers: { ...cors, "Content-Type": "application/json" },

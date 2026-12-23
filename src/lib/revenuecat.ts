@@ -1,6 +1,5 @@
 import { Platform } from 'react-native';
 import Purchases, { PURCHASES_ERROR_CODE } from 'react-native-purchases';
-import { supabase } from './supabase';
 
 const API_KEY = Platform.OS === 'ios'
   ? (process.env.EXPO_PUBLIC_REVENUECAT_API_KEY_IOS ?? '')
@@ -28,7 +27,6 @@ async function handlePendingAndRecheck(): Promise<PurchaseOutcome> {
   const hasPremium = info.entitlements.active[ENTITLEMENT_ID] !== undefined;
   log('[RevenueCat] post-sync entitlement active:', hasPremium);
   if (hasPremium) {
-    await syncIsPaid(true);
     return 'success';
   }
   return 'pending';
@@ -82,21 +80,6 @@ export async function getOfferings(): Promise<any> {
   return offerings.current;
 }
 
-async function syncIsPaid(isPaid: boolean): Promise<void> {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) {
-    log('[RevenueCat] syncIsPaid: no user, skipping');
-    return;
-  }
-  log('[RevenueCat] syncIsPaid: updating is_paid =', isPaid, 'for user', user.id);
-  const { error } = await supabase.from('users').update({ is_paid: isPaid }).eq('id', user.id);
-  if (error) {
-    log('[RevenueCat] syncIsPaid error:', error.message);
-  } else {
-    log('[RevenueCat] syncIsPaid: success');
-  }
-}
-
 export async function purchasePremium(): Promise<PurchaseOutcome> {
   // Verify correct user is identified before purchasing
   const customerInfoPre = await Purchases.getCustomerInfo();
@@ -131,7 +114,6 @@ export async function purchasePremium(): Promise<PurchaseOutcome> {
     const hasPremium = customerInfo.entitlements.active[ENTITLEMENT_ID] !== undefined;
     log('[RevenueCat] purchase complete, hasPremium:', hasPremium);
     if (hasPremium) {
-      await syncIsPaid(true);
       return 'success';
     }
     return 'not_entitled';
@@ -156,7 +138,6 @@ export async function restorePurchases(): Promise<PurchaseOutcome> {
     const hasPremium = customerInfo.entitlements.active[ENTITLEMENT_ID] !== undefined;
     log('[RevenueCat] restore result, hasPremium:', hasPremium);
     if (hasPremium) {
-      await syncIsPaid(true);
       return 'success';
     }
     return 'not_entitled';

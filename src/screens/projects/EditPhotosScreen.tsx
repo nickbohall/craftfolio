@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Colors } from '../../constants/colors';
+import { extractStoragePath } from '../../lib/storagePaths';
 import { supabase, uploadProjectPhoto } from '../../lib/supabase';
 import { useAuth } from '../../hooks/useAuth';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -152,13 +153,6 @@ export default function EditPhotosScreen({ route, navigation }: Props) {
 
   function getPhotoUri(item: PhotoItem): string {
     return item.type === 'existing' ? item.data.storage_url : item.localUri;
-  }
-
-  function extractStoragePath(publicUrl: string): string | null {
-    const marker = '/object/public/project-photos/';
-    const idx = publicUrl.indexOf(marker);
-    if (idx === -1) return null;
-    return publicUrl.slice(idx + marker.length);
   }
 
   async function handleSave() {

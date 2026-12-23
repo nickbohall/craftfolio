@@ -8,6 +8,7 @@ import { supabase, signOut } from '../../lib/supabase';
 import { useAuth } from '../../hooks/useAuth';
 import { usePremium } from '../../hooks/usePremium';
 import { generateSlug } from '../../lib/slugUtils';
+import { APP_VERSION, track } from '../../lib/analytics';
 
 export default function ProfileScreen() {
   const { user } = useAuth();
@@ -48,12 +49,13 @@ export default function ProfileScreen() {
       return;
     }
     setSavingName(true);
+    const slug = generateSlug(trimmed);
     await supabase
       .from('users')
-      .update({ display_name: trimmed, portfolio_slug: generateSlug(trimmed) })
+      .update({ display_name: trimmed, portfolio_slug: slug })
       .eq('id', user.id);
     setDisplayName(trimmed);
-    setPortfolioSlug(generateSlug(trimmed));
+    setPortfolioSlug(slug);
     setSavingName(false);
     setEditingName(false);
   }
@@ -103,6 +105,7 @@ export default function ProfileScreen() {
     }
     const slug = portfolioSlug ?? user?.id;
     const url = `https://getcraftfolio.com/u/${slug}`;
+    track('portfolio_shared');
     Share.share({ message: `Check out my craft portfolio: ${url}`, url });
   }
 
@@ -186,7 +189,7 @@ export default function ProfileScreen() {
           <Text style={styles.chevron}>›</Text>
         </TouchableOpacity>
 
-        {devUnlocked && (
+        {__DEV__ && devUnlocked && (
           <TouchableOpacity style={styles.row} onPress={devToggle}>
             <Text style={styles.rowText}>Toggle Premium (Dev)</Text>
             <Text style={styles.devBadge}>{isPremium ? 'ON' : 'OFF'}</Text>
@@ -222,7 +225,7 @@ export default function ProfileScreen() {
           }
         }}
       >
-        <Text style={styles.versionText}>Craftfolio v1.0.0</Text>
+        <Text style={styles.versionText}>Craftfolio v{APP_VERSION}</Text>
       </TouchableOpacity>
     </View>
   );
