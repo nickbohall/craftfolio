@@ -114,7 +114,7 @@ export function matchesSearch(m: MaterialLike, query: string): boolean {
 }
 
 export type ScanResult = {
-  brand: string | null; color_name: string | null; color_code: string | null; material_type: MaterialType | null;
+  brand: string | null; name: string | null; color_name: string | null; color_code: string | null; material_type: MaterialType | null;
   fiber_content: string | null; yarn_weight: YarnWeight | null; needle_size_mm: number | null; needle_size_us: string | null;
 };
 
@@ -133,6 +133,7 @@ export function normalizeScan(raw: unknown): ScanResult {
   const size = scanText(r.needle_size_mm)?.match(/^(\d{1,3}(?:[.,]\d+)?)\s*(?:mm)?$/i);
   return {
     brand: scanText(r.brand),
+    name: scanText(r.name),
     color_name: scanText(r.color_name),
     color_code: scanText(r.color_code),
     material_type: type === 'hook' ? 'needle' : type === 'resin' ? 'other' : MATERIAL_TYPES.find((t) => t.value === type)?.value ?? null,

@@ -573,12 +573,12 @@ test.describe.serial('scanning', () => {
   test('odd replies are cleaned up and can be saved', async ({ page }) => {
     const a = await setup(page, [], { paid: true });
     await openAdd(page);
-    await scan(page, { brand: 'DMC', color_name: 'Red', color_code: 321, material_type: 'thread/floss', fiber_content: ['100%', 'cotton'], yarn_weight: { a: 1 } });
+    await scan(page, { brand: 'DMC', color_name: 'Red', color_code: 321, name: 'Mouliné', material_type: 'thread/floss', fiber_content: ['100%', 'cotton'], yarn_weight: { a: 1 } });
     await expect(input(page, 'Number')).toHaveValue('321');
     await fill(page, 'How much do you have?', '3');
     await button(page, 'Add to stash').click();
     await expect(button(page, /^DMC 321, Red, 3 skeins$/)).toBeVisible();
-    expect((await a.all())[0]).toMatchObject({ color_code: '321', fiber_content: '100%, cotton', yarn_weight: null });
+    expect((await a.all())[0]).toMatchObject({ name: null, color_code: '321', fiber_content: '100%, cotton', yarn_weight: null });
   });
 
   test('odd replies from an older function are cleaned up in the app too', async ({ page }) => {
@@ -593,10 +593,11 @@ test.describe.serial('scanning', () => {
   test('a needle size is kept for needles only', async ({ page }) => {
     const a = await setup(page, [], { paid: true });
     await openAdd(page);
-    await scan(page, { brand: 'Cascade', material_type: 'yarn', yarn_weight: 'Worsted (4)', needle_size_mm: 5, needle_size_us: 'US 8' });
+    await scan(page, { brand: 'Cascade', name: 220, material_type: 'yarn', yarn_weight: 'Worsted (4)', needle_size_mm: 5, needle_size_us: 'US 8' });
+    await expect(input(page, 'Yarn name')).toHaveValue('220');
     await fill(page, 'How much do you have?', '2');
     await button(page, 'Add to stash').click();
-    await expect(button(page, /^Cascade, Worsted/)).toBeVisible();
+    await expect(button(page, /^Cascade 220, Worsted/)).toBeVisible();
     await button(page, 'Add to stash').click();
     await scan(page, { material_type: 'hook', needle_size_mm: '4.0 mm', needle_size_us: 'G-6' });
     await expect(input(page, 'Size in mm')).toHaveValue('4');

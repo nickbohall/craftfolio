@@ -68,6 +68,7 @@ export function withType(form: MaterialForm, type: MaterialType, saved?: Materia
 export function withScan(form: MaterialForm, scan: ScanResult, saved?: MaterialForm | null): MaterialForm {
   const next = { ...(scan.material_type ? withType(form, scan.material_type, saved) : form) };
   for (const key of ['brand', 'color_name', 'color_code', 'fiber_content', 'yarn_weight'] as const) if (scan[key]) next[key] = scan[key]!;
+  if (scan.name && next.material_type === 'yarn') next.name = scan.name;
   // Yarn labels suggest a needle size; that isn't a fact about the yarn.
   if (isNeedleType(next.material_type)) {
     if (scan.needle_size_mm) next.needle_size_mm = String(scan.needle_size_mm);

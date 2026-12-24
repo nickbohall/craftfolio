@@ -149,7 +149,7 @@ describe('lists and search', () => {
 describe('normalizeScan', () => {
   it('turns odd shapes into text or null', () => {
     expect(normalizeScan({ brand: { a: 1 }, color_name: true, color_code: 321, fiber_content: ['80% wool', '20% nylon'], material_type: 'Hook', yarn_weight: 'dk', needle_size_mm: '4,5 mm', needle_size_us: 7 }))
-      .toEqual({ brand: null, color_name: null, color_code: '321', fiber_content: '80% wool, 20% nylon', material_type: 'needle', yarn_weight: 'DK (3)', needle_size_mm: 4.5, needle_size_us: '7' });
+      .toEqual({ brand: null, name: null, color_name: null, color_code: '321', fiber_content: '80% wool, 20% nylon', material_type: 'needle', yarn_weight: 'DK (3)', needle_size_mm: 4.5, needle_size_us: '7' });
   });
   it.each([null, 'text', 5, {}])('survives %p', (raw) => {
     expect(Object.values(normalizeScan(raw)).every((v) => v === null)).toBe(true);

@@ -11,5 +11,6 @@ name: Scan a yarn label with the camera
 - tapOn: { id: ".*shutter_button" }
 - tapOn: { id: ".*done_button" }
 - extendedWaitUntil: { visible: "Filled in below. Check it over.", timeout: 20000 }
+- assertVisible: "Rios"
 - assertVisible: "Aguas"
 - takeScreenshot: scan-1-filled

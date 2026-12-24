@@ -316,7 +316,7 @@ async function handleStorage(path: string, method: string, raw: Buffer, body: an
 const functions = new Map<string, (req: Request) => Promise<Response>>();
 const realFetch = globalThis.fetch;
 const DEFAULT_SCAN = {
-  brand: 'Cascade', color_name: 'Aran', color_code: '8010', material_type: 'yarn',
+  brand: 'Cascade', name: '220', color_name: 'Aran', color_code: '8010', material_type: 'yarn',
   fiber_content: '100% Peruvian Highland Wool', yarn_weight: 'Worsted (4)', needle_size_mm: 5, needle_size_us: 'US 8',
 };
 let nextScan: { status: number; text: string } | null = null;
