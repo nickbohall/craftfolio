@@ -1,0 +1,62 @@
+appId: com.getcraftfolio.app.e2e
+name: A bad signal never loses or doubles anything
+---
+- runScript: { file: ../steps/signal.js, env: { MODE: "on" } }
+- runFlow: { file: ../steps/sign-in.yaml, env: { PROJECTS: "1", PAID: "false", NEW: "false" } }
+- extendedWaitUntil: { visible: "Granny square blanket.*", timeout: 20000 }
+# Saving a new project with photos while nothing gets through.
+- tapOn: "Add project"
+- tapOn: ".*Choose from library"
+- tapOn: { text: "Photo taken on.*", index: 0 }
+- tapOn: { text: "Photo taken on.*", index: 1 }
+- tapOn: "(Add|Done).*"
+- extendedWaitUntil: { visible: "Cover photo, 1 of 2", timeout: 15000 }
+- tapOn: "Next"
+- tapOn: "Title"
+- inputText: "Signal socks"
+- hideKeyboard
+- runScript: { file: ../steps/signal.js, env: { MODE: "off" } }
+- tapOn: "Save"
+- extendedWaitUntil: { visible: "Your photos didn’t upload", timeout: 45000 }
+- takeScreenshot: signal-1-save-off
+- tapOn: "(?i)Not now"
+- assertVisible: "Signal socks"
+# Now the project arrives but the reply is lost. The app looks before it decides, so it still ends up saved, once.
+- runScript: { file: ../steps/signal.js, env: { MODE: "lost" } }
+- tapOn: "Save"
+- extendedWaitUntil: { visible: "It’s in your journal now.", timeout: 60000 }
+- takeScreenshot: signal-2-saved
+- runScript: { file: ../steps/signal.js, env: { MODE: "on" } }
+- runScript:
+    file: ../steps/sql.js
+    env: { SQL: "select count(distinct p.id) = 1 and count(*) = 2 as ok from projects p join project_photos f on f.project_id = p.id where p.user_id = '${output.user.id}' and p.title = 'Signal socks'" }
+- tapOn: "See it in my journal"
+# Opening the app with no signal keeps you signed in and offers another try.
+- runScript: { file: ../steps/signal.js, env: { MODE: "off" } }
+- stopApp
+- launchApp
+- extendedWaitUntil: { visible: "Couldn’t load your journal", timeout: 45000 }
+- takeScreenshot: signal-4-start-off
+- runScript: { file: ../steps/signal.js, env: { MODE: "on" } }
+- tapOn: "Try again"
+- extendedWaitUntil: { visible: "Signal socks.*", timeout: 20000 }
+# An edit that can't be saved stays on screen.
+- tapOn: "Signal socks.*"
+- tapOn: "Edit project"
+- tapOn: "Title"
+- inputText: " two"
+- hideKeyboard
+- runScript: { file: ../steps/signal.js, env: { MODE: "off" } }
+- tapOn: "Save"
+- extendedWaitUntil: { visible: ".*still here.*", timeout: 45000 }
+- takeScreenshot: signal-5-edit-off
+- tapOn: "(?i)ok"
+- assertVisible: "Signal socks two"
+- runScript: { file: ../steps/signal.js, env: { MODE: "slow" } }
+- tapOn: "Save"
+- takeScreenshot: signal-6-saving-slowly
+- extendedWaitUntil: { visible: "Edit photos", timeout: 45000 }
+- runScript: { file: ../steps/signal.js, env: { MODE: "on" } }
+- runScript:
+    file: ../steps/sql.js
+    env: { SQL: "select count(*) = 1 as ok from projects where user_id = '${output.user.id}' and title = 'Signal socks two'" }

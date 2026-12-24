@@ -18,6 +18,12 @@ test('a free account can share, and sharing makes the project public first', asy
   const row = await isPublic();
   expect(row.is_shareable).toBe(true);
   await expect.poll(() => shares(page)).toContain(`/p/${row.id}`);
+
+  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('tab', { name: /profile/i }).click();
+  await page.getByRole('button', { name: 'Share my portfolio' }).click();
+  await expect.poll(() => shares(page)).toContain('getcraftfolio.com/u/');
+  expect(await isPublic()).toBeTruthy(); // counting must not change anything
 });
 
 test('renaming yourself keeps your portfolio link', async ({ page }) => {
