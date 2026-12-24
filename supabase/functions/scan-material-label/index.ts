@@ -11,6 +11,7 @@ const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 const EMPTY_RESULT = {
   brand: null,
+  name: null,
   color_name: null,
   color_code: null,
   material_type: null,
@@ -45,6 +46,7 @@ function normalize(r: Record<string, unknown>) {
   const sized = type === null || type === "needle";
   return {
     brand: toText(r.brand),
+    name: type === null || type === "yarn" ? toText(r.name) : null,
     color_name: toText(r.color_name),
     color_code: toText(r.color_code),
     material_type: type,
@@ -145,6 +147,7 @@ Deno.serve(async (req: Request) => {
                 text: `You are analyzing a photo of a craft material label (yarn, thread, fabric, etc). Extract the following information if visible:
 
 - brand: The manufacturer or brand name
+- name: The yarn's product name or line, without the brand (e.g. "Rios" on a Malabrigo label, "220 Superwash" on a Cascade label). Not the color, fiber or weight category. Only include if this is yarn.
 - color_name: The color name or colorway
 - color_code: The manufacturer's color code or number (e.g. DMC #321, color number)
 - material_type: One of "yarn", "thread/floss", "needle", "fabric", or "other"
