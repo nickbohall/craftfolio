@@ -18,7 +18,7 @@ export const ANON_KEY = 'local-anon-key';
 const SERVICE_KEY = 'local-service-key';
 
 type Claims = { sub?: string; role: string; email?: string; exp?: number };
-type Reply = { status: number; body?: unknown; raw?: string | Buffer; type?: string };
+type Reply = { range?: string; status: number; body?: unknown; raw?: string | Buffer; type?: string };
 
 // ---------------------------------------------------------------- database
 // Return dates and numbers exactly as Postgres prints them.
@@ -30,6 +30,9 @@ const purchases = new Set<string>();
 const scans: { userId?: string; at: number }[] = [];
 const recoveries: string[] = [];
 const recoveryCodes = new Map<string, string>(); // email -> the code the reset email would carry
+
+// A bad signal, for the phone tests. off: nothing gets through; lost: changes are saved but the reply never arrives; slow: 3 s each.
+let signal: 'on' | 'off' | 'lost' | 'slow' = 'on';
 
 // Android can't draw SVG, so phone runs use JPEG copies made by e2e/android/photos.mjs.
 const PHOTO_DIR = process.env.E2E_PHOTOS;
@@ -243,6 +246,10 @@ async function handleRest(table: string, url: URL, req: IncomingMessage, body: a
     return { status: 200, raw: rows[0].j || 'null', type: 'application/json' };
   }
   const q = url.searchParams; const t = `public.${ident(table)}`;
+  if (req.method === 'HEAD') { // a count: the number comes back in a header
+    const [{ n }] = await asCaller(claims, `select count(*)::int as n from ${t} r${where(q, 'r')}`);
+    return { status: 200, range: `*/${n}` };
+  }
   const wantsRows = req.method === 'GET' || String(req.headers.prefer ?? '').includes('return=representation');
   const cols = wantsRows ? selectList(table, 'r', q.get('select') ?? '*') : '';
   let sql: string;
@@ -264,6 +271,7 @@ async function handleRest(table: string, url: URL, req: IncomingMessage, body: a
       if (!keys.length) return { status: 204 };
       write = `update ${t} r set ${keys.map((k) => `${ident(k)} = p.${ident(k)}`).join(', ')} from json_populate_record(null::${t}, ${lit(JSON.stringify(body))}) p${where(q, 'r')}`;
     } else {
+      if (req.method !== 'DELETE') return { status: 405, body: { message: `test backend: unsupported method ${req.method}` } };
       write = `delete from ${t} r${where(q, 'r')}`;
     }
     if (!wantsRows) { await asCaller(claims, write); return { status: req.method === 'POST' ? 201 : 204 }; }
@@ -406,6 +414,7 @@ async function handleTest(path: string, url: URL, body: any): Promise<Reply> {
   if (path === 'purchase') { purchases.add(body.userId); return { status: 200, body: {} }; }
   if (path === 'entitled') return { status: 200, body: { active: purchases.has(url.searchParams.get('userId') ?? '') } };
   if (path === 'next-scan') { nextScan = { status: body.status ?? 200, text: body.text ?? '' }; return { status: 200, body: {} }; }
+  if (path === 'signal') { signal = body.mode; return { status: 200, body: {} }; }
   if (path === 'files') return { status: 200, body: [...files.keys()].filter((k) => k.includes(url.searchParams.get('userId') ?? '')) };
   if (path === 'recovery-code') return { status: 200, body: { code: recoveryCodes.get(body.email.toLowerCase()) ?? null } };
   if (path === 'recoveries') return { status: 200, body: recoveries };
@@ -435,7 +444,7 @@ async function main() {
     const url = new URL(req.url ?? '/', BASE);
     const send = (r: Reply) => {
       const payload = r.raw ?? (r.body === undefined ? undefined : JSON.stringify(r.body));
-      res.writeHead(r.status, { 'content-type': r.type ?? 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' });
+      res.writeHead(r.status, { ...(r.range && { 'content-range': r.range, 'access-control-expose-headers': 'content-range' }), 'content-type': r.type ?? 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' });
       res.end(payload);
     };
     try {
@@ -446,6 +455,11 @@ async function main() {
       const isJson = String(req.headers['content-type'] ?? '').includes('json');
       const body = isJson && raw.length ? JSON.parse(raw.toString()) : {};
       const p = url.pathname;
+      if (signal !== 'on' && !p.startsWith('/test/')) {
+        if (signal === 'off') return void req.socket.destroy();
+        if (signal === 'slow') await new Promise((done) => setTimeout(done, 3000));
+        if (signal === 'lost' && p.startsWith('/rest/') && req.method !== 'GET' && req.method !== 'HEAD') res.writeHead = () => { req.socket.destroy(); return res; };
+      }
       if (p.startsWith('/auth/v1/')) return send(await handleAuth(p.slice(9), url, req.method!, body, readClaims(req)));
       if (p.startsWith('/rest/v1/')) return send(await handleRest(p.slice(9), url, req, body, readClaims(req)));
       if (p.startsWith('/storage/v1/')) return send(await handleStorage(p.slice(12), req.method!, raw, body, readClaims(req)));

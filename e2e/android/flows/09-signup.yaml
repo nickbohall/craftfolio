@@ -1,0 +1,50 @@
+appId: com.getcraftfolio.app.e2e
+name: A new person signs up and reaches an empty journal
+---
+- runScript: { file: ../steps/signal.js, env: { MODE: "on" } }
+- runScript: ../steps/new-person.js
+- launchApp: { clearState: true }
+- extendedWaitUntil: { visible: "Your handmade portfolio.", timeout: 30000 }
+- takeScreenshot: signup-1-start
+- scrollUntilVisible: { element: "New here.*" }
+- tapOn: "New here.*"
+- tapOn: "Name"
+- inputText: "Robin"
+- tapOn: "Email"
+- inputText: "${output.person.email}"
+- tapOn: "Password"
+- inputText: "short"
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: signup-2-keyboard
+- hideKeyboard
+- tapOn: "Create account"
+- assertVisible: ".*8 characters.*"
+- takeScreenshot: signup-3-too-short
+- tapOn: "Password"
+- inputText: "-but-longer-now"
+- pressKey: Enter
+- extendedWaitUntil: { visible: "Check your email", timeout: 10000 }
+- takeScreenshot: signup-4-check-email
+- tapOn: "Go to sign in"
+- assertVisible: "${output.person.email}"
+- tapOn: "Password"
+- inputText: "short-but-longer-now"
+- hideKeyboard
+- tapOn: "Sign in"
+- assertVisible: ".*confirm.*"
+- takeScreenshot: signup-5-not-confirmed
+- runScript: ../steps/confirm.js
+- tapOn: "Sign in"
+- extendedWaitUntil: { visible: "Welcome to Craftfolio", timeout: 15000 }
+- takeScreenshot: signup-6-welcome
+- tapOn: "Get started"
+- assertVisible: "What should we call you\\?"
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: signup-7-name
+- hideKeyboard
+- tapOn: "Start my journal"
+- extendedWaitUntil: { visible: "What have you made\\?", timeout: 15000 }
+- takeScreenshot: signup-8-journal
+- stopApp
+- launchApp
+- extendedWaitUntil: { visible: "What have you made\\?", timeout: 20000 }

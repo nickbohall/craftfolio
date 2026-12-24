@@ -27,6 +27,7 @@ The same app and local backend, but the real Android build, keyboard, photo pick
     npm run phone -- project         # only flows with "project" in the name
     npm run phone -- --show          # open the phone in a window, if it isn't running yet
 
+- `steps/signal.js` sets the signal: `off`, `lost` (saved, but the reply never arrives), `slow` or `on`.
 - Screenshots go to `e2e/shots/android`. The run also fails if the app crashed.
 - The test app is `com.getcraftfolio.app.e2e`, so it never replaces the Google Play version.
 - Tools live in `G:\programming\tools` (`android-sdk`, `jdk17`, `maestro`); `env.mjs` points at them.

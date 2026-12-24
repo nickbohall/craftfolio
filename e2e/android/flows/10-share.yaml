@@ -1,0 +1,35 @@
+appId: com.getcraftfolio.app.e2e
+name: Share a project and the portfolio
+---
+- runScript: { file: ../steps/signal.js, env: { MODE: "on" } }
+- runFlow: { file: ../steps/sign-in.yaml, env: { PROJECTS: "1", PAID: "false", NEW: "false" } }
+- extendedWaitUntil: { visible: "Granny square blanket.*", timeout: 20000 }
+- tapOn: "Profile.*"
+- tapOn: "Share my portfolio"
+- assertVisible: "Nothing public yet"
+- takeScreenshot: share-1-nothing-public
+- tapOn: "(?i)ok"
+- tapOn: "Journal.*"
+- tapOn: "Granny square blanket.*"
+- tapOn: "Share"
+- assertVisible: "Make this project public\\?"
+- takeScreenshot: share-2-ask
+# Backing out keeps it private.
+- back
+- assertNotVisible: "Public"
+- tapOn: "Share"
+- tapOn: "(?i)Make public"
+- extendedWaitUntil: { visible: ".*getcraftfolio.com/p/.*", timeout: 15000 }
+- takeScreenshot: share-3-sheet
+- back
+- assertVisible: "Public"
+- takeScreenshot: share-4-public
+- runScript:
+    file: ../steps/sql.js
+    env: { SQL: "select bool_and(is_shareable) as ok from projects where user_id = '${output.user.id}'" }
+- back
+- tapOn: "Profile.*"
+- tapOn: "Share my portfolio"
+- extendedWaitUntil: { visible: ".*getcraftfolio.com/u/.*", timeout: 15000 }
+- takeScreenshot: share-5-portfolio
+- back
