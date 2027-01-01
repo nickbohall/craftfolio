@@ -7,6 +7,7 @@ name: Scan a yarn label with the camera
 - tapOn: "Stash.*"
 - tapOn: "Add to stash"
 - tapOn: "Scan a label.*"
+- tapOn: "Allow"
 - runFlow:
     when: { platform: Android }
     commands:
