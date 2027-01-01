@@ -49,4 +49,5 @@ The same flows on a Mac that GitHub lends us, because this PC can't run iPhones.
 - Where the two phones differ (going back, closing the keyboard, share sheet), the difference lives in `e2e/phone/steps`.
 - `patches/` raises the priority of photo resizing on iPhone. Check it's still needed when updating Expo.
 
-Still needs a real phone or store account: the real camera, purchases, Apple and Google sign-in, haptics.
+Still needs a real phone or store account: the real camera, purchases, Apple and Google sign-in, haptics,
+and swiping back from the left edge on an iPhone (the tests tap Back or Cancel there).

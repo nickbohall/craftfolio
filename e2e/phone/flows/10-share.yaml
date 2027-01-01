@@ -27,7 +27,7 @@ name: Share a project and the portfolio
 - runScript:
     file: ../steps/sql.js
     env: { SQL: "select bool_and(is_shareable) as ok from projects where user_id = '${output.user.id}'" }
-- runFlow: ../steps/swipe-back.yaml
+- runFlow: ../steps/go-back.yaml
 - tapOn: "Profile.*"
 - tapOn: "Share my portfolio"
 - runFlow: { file: ../steps/share-sheet.yaml, env: { LINK: "getcraftfolio.com/u/" } }

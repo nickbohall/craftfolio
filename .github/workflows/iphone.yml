@@ -1,4 +1,4 @@
-# The phone tests on a virtual iPhone. Started by hand, because Mac minutes are scarce on a private repo:
+# The phone tests on a virtual iPhone. Started by hand, because it takes half an hour and Macs cost money if this repo turns private:
 #   gh workflow run iphone.yml                      every flow
 #   gh workflow run iphone.yml -f flows="stash"     only some
 name: iPhone tests
@@ -6,7 +6,6 @@ on:
   workflow_dispatch:
     inputs:
       flows: { description: 'Words from flow names; empty runs all', default: '' }
-  push: { branches: [iphone-tests] }
 permissions: { contents: read }
 concurrency: { group: iphone, cancel-in-progress: true }
 jobs:
@@ -40,7 +39,7 @@ jobs:
           echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
       - run: npx playwright install chromium --only-shell
       - run: node e2e/phone/ios-run.mjs $FLOWS
-        env: { FLOWS: 'swipes scan leave keyboard share' }
+        env: { FLOWS: '${{ inputs.flows }}' }
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: iphone-shots, path: e2e/shots/iphone, retention-days: 3, if-no-files-found: ignore }
