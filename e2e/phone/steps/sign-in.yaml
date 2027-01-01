@@ -9,3 +9,4 @@ appId: com.getcraftfolio.app.e2e
 - tapOn: "Password"
 - inputText: "${output.user.password}"
 - runFlow: { file: submit.yaml, env: { BUTTON: "Sign in" } }
+- runFlow: no-save.yaml

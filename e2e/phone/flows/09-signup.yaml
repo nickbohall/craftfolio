@@ -11,6 +11,7 @@ name: A new person signs up and reaches an empty journal
 - inputText: "Robin"
 - tapOn: "Email"
 - inputText: "${output.person.email}"
+- runFlow: ../steps/show-password.yaml
 - tapOn: "Password"
 - inputText: "short"
 - waitForAnimationToEnd: { timeout: 3000 }
@@ -21,6 +22,7 @@ name: A new person signs up and reaches an empty journal
 - tapOn: "Password"
 - inputText: "-but-longer-now"
 - pressKey: Enter
+- runFlow: ../steps/no-save.yaml
 - extendedWaitUntil: { visible: "Check your email", timeout: 10000 }
 - takeScreenshot: signup-4-check-email
 - tapOn: "Go to sign in"
@@ -32,6 +34,7 @@ name: A new person signs up and reaches an empty journal
 - takeScreenshot: signup-5-not-confirmed
 - runScript: ../steps/confirm.js
 - tapOn: "Sign in"
+- runFlow: ../steps/no-save.yaml
 - extendedWaitUntil: { visible: "Welcome to Craftfolio", timeout: 15000 }
 - takeScreenshot: signup-6-welcome
 - tapOn: "Get started"
