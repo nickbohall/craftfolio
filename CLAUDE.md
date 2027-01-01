@@ -23,8 +23,9 @@ you used. Works for any craft, not just knitting. "Your handmade portfolio."
     npm run e2e         # real screens against a local copy of the backend; see e2e/README.md
     npm run phone:build # rebuild the Android test app on this PC (about 1 min)
     npm run phone       # the same backend on a virtual Android phone (about 7 min; add a word to run some flows)
+    gh workflow run iphone.yml --ref <branch>   # the same flows on a virtual iPhone at GitHub (about 30 min)
 
-Look at `e2e/shots/` after any visual change. Before sending Nick an Android build, run the phone flows too.
+Look at `e2e/shots/` after any visual change. Before sending Nick a build, run that phone's flows too.
 A real phone or store account is still needed for the real camera, purchases, and Apple/Google sign-in.
 
 ## Rules

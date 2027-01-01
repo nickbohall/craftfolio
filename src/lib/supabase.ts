@@ -252,11 +252,9 @@ const MAX_PHOTO_SIDE = 2000;
  * Always re-encode: library photos can be HEIC (most browsers can't show it) and carry the
  * location they were taken at, and these files are public.
  */
-export const trace = (m: string) => { fetch(`${supabaseUrl}/test/trace?${encodeURIComponent(m)}`).catch(() => {}); };
 async function reencode(uri: string): Promise<string> {
-  trace('reencode start ' + uri.slice(-40));
   const options = { compress: 0.85, format: SaveFormat.JPEG };
-  const full = await manipulateAsync(uri, [], options); trace(`reencoded ${full.width}x${full.height}`);
+  const full = await manipulateAsync(uri, [], options);
   if (Math.max(full.width, full.height) <= MAX_PHOTO_SIDE) return full.uri;
   const resize = full.width >= full.height ? { width: MAX_PHOTO_SIDE } : { height: MAX_PHOTO_SIDE };
   return (await manipulateAsync(uri, [{ resize }], options)).uri;
@@ -273,7 +271,7 @@ function toUploadableJpeg(uri: string): Promise<string> {
 /** `name` makes trying again safe: the same photo keeps its address instead of being stored twice. */
 export async function uploadProjectPhoto(localUri: string, userId: string, name: string = Crypto.randomUUID()): Promise<string> {
   const file = new ExpoFile(await toUploadableJpeg(localUri));
-  trace('reading file'); const arrayBuffer = await file.arrayBuffer(); trace('read ' + arrayBuffer.byteLength);
+  const arrayBuffer = await file.arrayBuffer();
 
   if (arrayBuffer.byteLength > MAX_PHOTO_BYTES) {
     throw new Error('Photo exceeds 10 MB limit. Please choose a smaller image.');

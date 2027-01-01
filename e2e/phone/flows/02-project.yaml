@@ -30,8 +30,8 @@ name: Add a project with library photos and the keyboard
 - assertVisible: "Notes.*"
 - takeScreenshot: project-5-notes-keyboard
 - runFlow: { when: { platform: Android }, commands: [hideKeyboard] }
-- scrollUntilVisible: { element: "Save project" }
-- tapOn: "Save project"
+- runFlow: { when: { platform: Android }, commands: [{ scrollUntilVisible: { element: "Save project" } }, { tapOn: "Save project" }] }
+- runFlow: { when: { platform: iOS }, commands: [{ tapOn: "Save" }] } # the top one: the keyboard covers the other
 - extendedWaitUntil: { visible: "It’s in your journal now.", timeout: 30000 }
 - waitForAnimationToEnd: { timeout: 4000 }
 - takeScreenshot: project-6-saved
