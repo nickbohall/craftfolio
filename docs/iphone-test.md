@@ -9,8 +9,8 @@ Purchases in TestFlight are never charged. Check that the payment sheet says so 
 2. Sign out, then sign in with Apple. Repeat with Google.
 3. Create a test account by email. The email arrives and its link works.
 4. Ask for a password reset. The code arrives and works.
-5. Add a project with "Take photo", and another with "Choose from library". Photos are the right way up.
-6. Open a photo and pinch to zoom.
+5. Add a project with "Take photo", and another with "Choose from library". Each saves within a few seconds, and photos are the right way up.
+6. Open a photo, pinch to zoom, then double-tap to zoom out and in. Close it and swipe right from the left edge of the screen: you are back in the journal.
 7. Save a third project, then try a fourth. The Pro screen appears with a price from the store.
 8. Buy Pro. The fourth project can now be saved, and label scanning works.
 9. Scan a real yarn label in normal light. The name, brand and amounts are right.
