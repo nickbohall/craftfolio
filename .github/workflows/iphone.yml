@@ -1,0 +1,45 @@
+# The phone tests on a virtual iPhone. Started by hand, because it takes half an hour and Macs cost money if this repo turns private:
+#   gh workflow run iphone.yml                      every flow
+#   gh workflow run iphone.yml -f flows="stash"     only some
+name: iPhone tests
+on:
+  workflow_dispatch:
+    inputs:
+      flows: { description: 'Words from flow names; empty runs all', default: '' }
+permissions: { contents: read }
+concurrency: { group: iphone, cancel-in-progress: true }
+jobs:
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env: { MAESTRO: cli-2.14.0, MAESTRO_SHA256: 8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 17 }
+      - run: sudo mdutil -a -i off # no search indexing: it slows the virtual iPhone
+      - run: npm ci --no-audit --no-fund
+      - id: app
+        uses: actions/cache/restore@v6
+        with:
+          path: e2e/dist-ios
+          key: iphone-app-${{ hashFiles('package-lock.json', 'patches/*', 'app.json', 'assets/icon.png', 'assets/splash-icon.png', 'e2e/phone/ios-build.mjs') }}
+      - run: node e2e/phone/ios-build.mjs
+      # Kept even when a test fails, so a second try skips the long build.
+      - if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with: { path: e2e/dist-ios, key: '${{ steps.app.outputs.cache-primary-key }}' }
+      - name: Install Maestro
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/maestro.zip" "https://github.com/mobile-dev-inc/maestro/releases/download/$MAESTRO/maestro.zip"
+          echo "$MAESTRO_SHA256  $RUNNER_TEMP/maestro.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+      - run: npx playwright install chromium --only-shell
+      - run: node e2e/phone/ios-run.mjs $FLOWS
+        env: { FLOWS: '${{ inputs.flows }}' }
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: iphone-shots, path: e2e/shots/iphone, retention-days: 3, if-no-files-found: ignore }

@@ -4,11 +4,15 @@ name: The back gesture protects typing, and pages close in order
 - runFlow: { file: ../steps/sign-in.yaml, env: { PROJECTS: "3", PAID: "false", NEW: "false" } }
 - extendedWaitUntil: { visible: "Granny square blanket.*", timeout: 20000 }
 - tapOn: "Granny square blanket.*"
+- assertVisible: "Edit project"
+- runFlow: ../steps/go-back.yaml
+- assertVisible: "Search projects or people"
+- tapOn: "Granny square blanket.*"
 - tapOn: "Edit project"
 - tapOn: "Title"
 - inputText: " two"
-- hideKeyboard
-- back
+- runFlow: ../steps/hide-keyboard.yaml
+- runFlow: ../steps/go-back.yaml
 - assertVisible: "Discard changes\\?"
 - takeScreenshot: leave-1-discard
 - tapOn: "(?i)Keep editing"
@@ -18,9 +22,9 @@ name: The back gesture protects typing, and pages close in order
 - tapOn: "Granny square blanket two, photo 1 of 3"
 - waitForAnimationToEnd
 - takeScreenshot: leave-2-photo
-- back
+- runFlow: { file: ../steps/dismiss.yaml, env: { BUTTON: "Close" } }
 - assertVisible: "Edit project"
-- back
+- runFlow: ../steps/go-back.yaml
 - assertVisible: "Journal.*"
 - tapOn: "Add project"
 - waitForAnimationToEnd

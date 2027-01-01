@@ -188,6 +188,11 @@ export function GiftTag({ name, note, style }: { name: string; note?: string | n
 
 // ---------------------------------------------------------------- forms
 
+/** Hidden from screen readers, because the field itself already says its name. */
+const FieldLabel = ({ text }: { text: string }) => (
+  <Text style={styles.fieldLabel} accessibilityElementsHidden importantForAccessibility="no">{text}</Text>
+);
+
 type FieldProps = TextInputProps & { label?: string; hint?: string; error?: string | null; right?: React.ReactNode; containerStyle?: StyleProp<ViewStyle> };
 
 export const Field = React.forwardRef<TextInput, FieldProps>(function Field({ label, hint, error, right, containerStyle, style, autoFocus, ...input }, ref) {
@@ -203,7 +208,7 @@ export const Field = React.forwardRef<TextInput, FieldProps>(function Field({ la
   }, [focusLater]);
   return (
     <View style={[styles.field, containerStyle]}>
-      {!!label && <Text style={styles.fieldLabel}>{label}</Text>}
+      {!!label && <FieldLabel text={label} />}
       <View style={[styles.inputBox, focused && styles.inputFocused, !!error && styles.inputError]}>
         <TextInput
           ref={box} autoFocus={autoFocus && !focusLater} accessibilityLabel={label ?? input.placeholder} accessibilityHint={error || hint} placeholderTextColor={Colors.textTertiary} {...input}
@@ -224,7 +229,7 @@ export function PickerField({ label, value, placeholder, onPress, onClear, conta
 }) {
   return (
     <View style={[styles.field, containerStyle]}>
-      {!!label && <Text style={styles.fieldLabel}>{label}</Text>}
+      {!!label && <FieldLabel text={label} />}
       <View style={styles.inputBox}>
         <TouchableOpacity style={styles.pickerPress} onPress={onPress} accessibilityRole="button" accessibilityLabel={`${label ?? placeholder}: ${value || 'not set'}`}>
           <Text style={[styles.pickerText, !value && { color: Colors.textTertiary }]} numberOfLines={1}>{value || placeholder}</Text>

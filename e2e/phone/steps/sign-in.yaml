@@ -1,0 +1,20 @@
+appId: com.getcraftfolio.app.e2e
+---
+- runScript:
+    file: seed.js
+    env: { PROJECTS: "${PROJECTS}", PAID: "${PAID}", NEW: "${NEW}" }
+- runFlow: fresh-start.yaml
+- tapOn: "Email"
+- inputText: "${output.user.email}"
+- tapOn: "Password"
+- inputText: "${output.user.password}"
+- runFlow: { file: submit.yaml, env: { BUTTON: "Sign in" } }
+# A slow virtual phone now and then drops a typed letter.
+- runFlow:
+    when: { visible: ".*password don’t match.*" }
+    commands:
+      - tapOn: "Password"
+      - eraseText
+      - inputText: "${output.user.password}"
+      - runFlow: { file: submit.yaml, env: { BUTTON: "Sign in" } }
+- runFlow: no-save.yaml

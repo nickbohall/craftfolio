@@ -1,0 +1,5 @@
+appId: com.getcraftfolio.app.e2e
+---
+# The back gesture on Android. Maestro can't do an iPhone's edge swipe, so there it is the button on screen.
+- runFlow: { when: { platform: Android }, commands: [back] }
+- runFlow: { when: { platform: iOS }, commands: [{ tapOn: "Back|Cancel" }] }

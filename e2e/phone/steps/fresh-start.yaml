@@ -1,0 +1,11 @@
+appId: com.getcraftfolio.app.e2e
+---
+# An iPhone keeps sign-ins after an app is deleted, so those are cleared too.
+- runFlow:
+    when: { platform: Android }
+    commands: [{ launchApp: { clearState: true } }]
+# A virtual iPhone has no camera. With camera access off, scanning a label offers the photo library instead.
+- runFlow:
+    when: { platform: iOS }
+    commands: [{ launchApp: { clearState: true, clearKeychain: true, permissions: { camera: deny } } }]
+- extendedWaitUntil: { visible: "Your handmade portfolio.", timeout: 30000 }

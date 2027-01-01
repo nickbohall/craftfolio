@@ -7,10 +7,16 @@ name: Scan a yarn label with the camera
 - tapOn: "Stash.*"
 - tapOn: "Add to stash"
 - tapOn: "Scan a label.*"
-- extendedWaitUntil: { visible: { id: ".*shutter_button" }, timeout: 10000 }
-- tapOn: { id: ".*shutter_button" }
-- tapOn: { id: ".*done_button" }
-- extendedWaitUntil: { visible: "Filled in below. Check it over.", timeout: 20000 }
+- runFlow:
+    when: { platform: Android }
+    commands:
+      - extendedWaitUntil: { visible: { id: ".*shutter_button" }, timeout: 10000 }
+      - tapOn: { id: ".*shutter_button" }
+      - tapOn: { id: ".*done_button" }
+- runFlow:
+    when: { platform: iOS }
+    commands: [{ tapOn: { text: "Photo(, | taken on).*", index: 0 } }]
+- extendedWaitUntil: { visible: ".*Filled in below. Check it over.", timeout: 90000 }
 - assertVisible: "Rios"
 - assertVisible: "Aguas"
 - takeScreenshot: scan-1-filled

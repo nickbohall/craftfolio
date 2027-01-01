@@ -3,22 +3,22 @@ name: Reset a password with the emailed code
 ---
 - runFlow: { file: ../steps/sign-in.yaml, env: { PROJECTS: "1", PAID: "false", NEW: "false" } }
 - extendedWaitUntil: { visible: "Granny square blanket.*", timeout: 20000 }
-- launchApp: { clearState: true }
-- extendedWaitUntil: { visible: "Your handmade portfolio.", timeout: 30000 }
+- runFlow: ../steps/fresh-start.yaml
 - tapOn: "Email"
 - inputText: "${output.user.email}"
-- hideKeyboard
+- runFlow: ../steps/hide-keyboard.yaml
 - tapOn: "Forgot password?"
 - tapOn: "Email me a code"
 - extendedWaitUntil: { visible: "Check your email", timeout: 10000 }
 - runScript: ../steps/code.js
 - tapOn: "Code"
 - inputText: "${output.code}"
+- runFlow: ../steps/show-password.yaml
 - tapOn: "New password"
 - inputText: "brand-new-password"
 - takeScreenshot: reset-1-keyboard
-- hideKeyboard
-- tapOn: "Save new password"
+- runFlow: { file: ../steps/submit.yaml, env: { BUTTON: "Save new password" } }
+- runFlow: ../steps/no-save.yaml
 - extendedWaitUntil: { visible: "Password changed", timeout: 15000 }
 - takeScreenshot: reset-2-changed
 - tapOn: "OK"

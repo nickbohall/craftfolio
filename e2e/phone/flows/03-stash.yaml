@@ -9,12 +9,12 @@ name: Use yarn from the stash and see the count go down
 - tapOn: "Brand"
 - inputText: "Malabrigo"
 - takeScreenshot: stash-1-fields
-- hideKeyboard
+- runFlow: ../steps/hide-keyboard.yaml
 - scrollUntilVisible: { element: "How much do you have?", centerElement: true }
 - tapOn: "How much do you have?"
 - inputText: "5"
 - takeScreenshot: stash-2-amount-keyboard
-- hideKeyboard
+- runFlow: ../steps/hide-keyboard.yaml
 - scrollUntilVisible: { element: "Add several colors" }
 - tapOn: { text: "Add to stash", index: 1 }
 - extendedWaitUntil: { visible: ".*Malabrigo.*5 skeins.*", timeout: 10000 }
@@ -24,7 +24,7 @@ name: Use yarn from the stash and see the count go down
 - tapOn: "No photos yet"
 - tapOn: "Title"
 - inputText: "Warm hat"
-- hideKeyboard
+- runFlow: ../steps/hide-keyboard.yaml
 - scrollUntilVisible: { element: "Save project" }
 - tapOn: "Save project"
 - tapOn: "Add what you used"

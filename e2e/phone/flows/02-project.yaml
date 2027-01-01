@@ -5,9 +5,9 @@ name: Add a project with library photos and the keyboard
 - extendedWaitUntil: { visible: "What have you made?", timeout: 20000 }
 - tapOn: ".*(Add|Start) your first project"
 - tapOn: ".*Choose from library"
-- tapOn: { text: "Photo taken on.*", index: 0 }
-- tapOn: { text: "Photo taken on.*", index: 1 }
-- tapOn: { text: "Photo taken on.*", index: 2 }
+- tapOn: { text: "Photo(, | taken on).*", index: 0 }
+- tapOn: { text: "Photo(, | taken on).*", index: 1 }
+- tapOn: { text: "Photo(, | taken on).*", index: 2 }
 - takeScreenshot: project-1-picker
 - tapOn: "(Add|Done).*"
 - extendedWaitUntil: { visible: "Cover photo, 1 of 3", timeout: 15000 }
@@ -19,18 +19,19 @@ name: Add a project with library photos and the keyboard
 - tapOn: "Made for"
 - inputText: "Gran"
 - takeScreenshot: project-3-made-for
-- hideKeyboard
+- runFlow: ../steps/hide-keyboard.yaml
 - tapOn: "Finished"
 - takeScreenshot: project-4-finished
 - tapOn: "Today"
-- scrollUntilVisible: { element: "Notes", centerElement: true }
-- tapOn: "Notes"
+- runFlow: { when: { platform: Android }, commands: [{ scrollUntilVisible: { element: "Notes", centerElement: true } }] }
+- runFlow: { when: { platform: iOS }, commands: [{ scrollUntilVisible: { element: "Save project" } }] }
+- tapOn: "Notes.*" # an iPhone reads the hint in the same breath
 - inputText: "Two strands held together. Size down for the brim, and block it flat."
-- assertVisible: "Notes"
+- assertVisible: "Notes.*"
 - takeScreenshot: project-5-notes-keyboard
-- hideKeyboard
-- scrollUntilVisible: { element: "Save project" }
-- tapOn: "Save project"
+- runFlow: { when: { platform: Android }, commands: [hideKeyboard] }
+- runFlow: { when: { platform: Android }, commands: [{ scrollUntilVisible: { element: "Save project" } }, { tapOn: "Save project" }] }
+- runFlow: { when: { platform: iOS }, commands: [{ tapOn: "Save" }] } # the top one: the keyboard covers the other
 - extendedWaitUntil: { visible: "It’s in your journal now.", timeout: 30000 }
 - waitForAnimationToEnd: { timeout: 4000 }
 - takeScreenshot: project-6-saved
