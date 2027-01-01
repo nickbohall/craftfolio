@@ -2,7 +2,7 @@
 
 About 20 minutes. The app uses the real backend, so anything you save is real.
 
-Use a new test account for most of it, because buying Pro on Hannah's account would leave it on Pro.
+Use a new test account for most of it, because buying Pro on Angela's account would leave it on Pro.
 Purchases in TestFlight are never charged. Check that the payment sheet says so before confirming.
 
 1. Update over the App Store version while signed in. You are still signed in and your projects are there.
@@ -18,4 +18,4 @@ Purchases in TestFlight are never charged. Check that the payment sheet says so 
 11. Close the app fully, reopen it, and use "Restore purchase". Pro is still on.
 12. Look for anything hidden by the notch, the home bar or the keyboard.
 
-Then the test that matters most: Hannah logs a real project on her own account, without help. Watch and take notes.
+Then the test that matters most: Angela logs a real project on her own account, without help. Watch and take notes.

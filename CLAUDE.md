@@ -6,7 +6,7 @@ you used. Works for any craft, not just knitting. "Your handmade portfolio."
 - App: this repo (Expo 54, React Native, TypeScript, npm). Live on the App Store as v1.0.0.
 - Website and shared pages: `../craftfolio-web` (Next.js on Vercel, project `craftfolio-web-ffj4`, getcraftfolio.com).
 - Backend: Supabase `tqdlsiwbrjrveuudxydy`. Purchases: RevenueCat, entitlement `premium`.
-- First user: Hannah, who does 7+ crafts. The original spec is in `docs/spec-v1.md`; this file wins where they differ.
+- First user: Angela, who does 7+ crafts. The original spec is in `docs/spec-v1.md`; this file wins where they differ.
 
 ## Free and Pro (agreed Dec 2026)
 
