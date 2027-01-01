@@ -1,5 +1,6 @@
 appId: com.getcraftfolio.app.e2e
 ---
-# An iPhone's share sheet names only the website, not the whole link.
+# An iPhone's share sheet names only the website, not the whole link. Maestro can't see an iPad's: check its picture.
 - runFlow: { when: { platform: Android }, commands: [{ extendedWaitUntil: { visible: ".*${LINK}.*", timeout: 15000 } }] }
-- runFlow: { when: { platform: iOS }, commands: [{ extendedWaitUntil: { visible: "getcraftfolio.com", timeout: 30000 } }] }
+- runFlow: { when: { platform: iOS, true: "${IPAD != 'true'}" }, commands: [{ extendedWaitUntil: { visible: "getcraftfolio.com", timeout: 30000 } }] }
+- runFlow: { when: { platform: iOS, true: "${IPAD == 'true'}" }, commands: [{ extendedWaitUntil: { visible: "getcraftfolio.com", timeout: 10000, optional: true } }] }

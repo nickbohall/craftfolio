@@ -45,10 +45,9 @@ Privacy policy: https://getcraftfolio.com/privacy
 
 ## App Privacy answers to add for 1.1.0
 
-- Usage Data > Product Interaction. Used for analytics. Linked to the person. Not used for tracking.
-- Check that these are already there: email address, name, photos, other user content, user ID, purchase history.
+- Done Jan 1, 2027: added project details, purchases and product interaction; photos and name are linked to the account.
 
 ## Notes for the reviewer
 
-Sign in with the test account below, or make one by email. Three projects are free; the fourth opens the Pro screen.
+The test account already has 5 projects, so adding another opens the Pro screen. New accounts get 3 free.
 Label scanning is part of Pro: Stash > + > Scan a label.

@@ -1,4 +1,6 @@
 appId: com.getcraftfolio.app.e2e
 ---
 - runFlow: { when: { platform: Android }, commands: [back] }
-- runFlow: { when: { platform: iOS }, commands: [{ tapOn: { point: "50%,55%", retryTapIfNoChange: false } }, waitForAnimationToEnd] } # beside the sheet
+# Beside the sheet, which is at the bottom of an iPhone and in the middle of an iPad.
+- runFlow: { when: { platform: iOS, true: "${IPAD != 'true'}" }, commands: [{ tapOn: { point: "50%,55%", retryTapIfNoChange: false } }, waitForAnimationToEnd] }
+- runFlow: { when: { platform: iOS, true: "${IPAD == 'true'}" }, commands: [{ tapOn: { point: "75%,80%", retryTapIfNoChange: false } }, waitForAnimationToEnd] }
