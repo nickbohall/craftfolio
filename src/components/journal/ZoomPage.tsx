@@ -15,7 +15,7 @@ export function ZoomPage(props: Props) {
 function AppleZoom({ width, height, active, onZoom, children }: Props) {
   const view = useRef<ScrollView>(null);
   const zoomed = useRef(false);
-  const down = useRef({ x: 0, y: 0, single: true });
+  const down = useRef({ at: 0, x: 0, y: 0, single: true });
   const tap = useRef({ at: 0, x: 0, y: 0 });
   const show = (x: number, y: number, w: number, h: number) => (view.current as any)?.scrollResponderZoomTo({ x, y, width: w, height: h });
   // Swiping to another photo, or turning the phone, starts again from the whole photo.
@@ -26,7 +26,7 @@ function AppleZoom({ width, height, active, onZoom, children }: Props) {
     if (e.nativeEvent.touches.length || !down.current.single || Math.hypot(x - down.current.x, y - down.current.y) > 10) { tap.current.at = 0; return; }
     const last = tap.current;
     tap.current = { at: timestamp, x, y };
-    if (!last.at || timestamp - last.at > 350 || Math.hypot(x - last.x, y - last.y) > 40) return;
+    if (!last.at || down.current.at - last.at > 350 || Math.hypot(x - last.x, y - last.y) > 40) return;
     tap.current.at = 0;
     if (zoomed.current) return show(0, 0, width, height);
     const [w, h] = [width / DOUBLE_TAP, height / DOUBLE_TAP];
@@ -41,7 +41,7 @@ function AppleZoom({ width, height, active, onZoom, children }: Props) {
         // While zoomed, the list must not take a quick drag for a swipe to the next photo.
         if (now !== zoomed.current) { zoomed.current = now; onZoom(now); }
       }}
-      onTouchStart={(e) => { down.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, single: e.nativeEvent.touches.length < 2 }; }}
+      onTouchStart={(e) => { down.current = { at: e.nativeEvent.timestamp, x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, single: e.nativeEvent.touches.length < 2 }; }}
       onTouchEnd={lift}
     >
       {children}

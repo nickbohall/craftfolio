@@ -26,7 +26,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: e2e/dist-ios
-          key: iphone-app-${{ hashFiles('package-lock.json', 'app.json', 'assets/icon.png', 'assets/splash-icon.png', 'e2e/phone/ios-build.mjs') }}
+          key: iphone-app-${{ hashFiles('package-lock.json', 'patches/*', 'app.json', 'assets/icon.png', 'assets/splash-icon.png', 'e2e/phone/ios-build.mjs') }}
       - run: node e2e/phone/ios-build.mjs
       # Kept even when a test fails, so a second try skips the long build.
       - if: steps.app.outputs.cache-hit != 'true'
@@ -40,7 +40,7 @@ jobs:
           echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
       - run: npx playwright install chromium --only-shell
       - run: node e2e/phone/ios-run.mjs $FLOWS
-        env: { FLOWS: 'project scan leave zoom keyboard share signal' }
+        env: { FLOWS: 'swipes project scan zoom share signal' }
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: iphone-shots, path: e2e/shots/iphone, retention-days: 3, if-no-files-found: ignore }

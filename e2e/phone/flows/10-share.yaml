@@ -19,9 +19,9 @@ name: Share a project and the portfolio
 - assertNotVisible: "Public"
 - tapOn: "Share"
 - tapOn: "(?i)Make public"
-- extendedWaitUntil: { visible: ".*getcraftfolio.com/p/.*", timeout: 15000 }
+- runFlow: { file: ../steps/share-sheet.yaml, env: { LINK: "getcraftfolio.com/p/" } }
 - takeScreenshot: share-3-sheet
-- runFlow: { file: ../steps/dismiss.yaml, env: { BUTTON: "Close" } }
+- runFlow: ../steps/close-share-sheet.yaml
 - assertVisible: "Public"
 - takeScreenshot: share-4-public
 - runScript:
@@ -30,6 +30,6 @@ name: Share a project and the portfolio
 - runFlow: ../steps/swipe-back.yaml
 - tapOn: "Profile.*"
 - tapOn: "Share my portfolio"
-- extendedWaitUntil: { visible: ".*getcraftfolio.com/u/.*", timeout: 15000 }
+- runFlow: { file: ../steps/share-sheet.yaml, env: { LINK: "getcraftfolio.com/u/" } }
 - takeScreenshot: share-5-portfolio
-- runFlow: { file: ../steps/dismiss.yaml, env: { BUTTON: "Close" } }
+- runFlow: ../steps/close-share-sheet.yaml

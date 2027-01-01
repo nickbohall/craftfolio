@@ -1,0 +1,4 @@
+appId: com.getcraftfolio.app.e2e
+---
+- runFlow: { when: { platform: Android }, commands: [back] }
+- runFlow: { when: { platform: iOS }, commands: [{ tapOn: { point: "50%,30%" } }, waitForAnimationToEnd] } # beside the sheet

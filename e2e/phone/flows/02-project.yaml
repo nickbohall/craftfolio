@@ -25,9 +25,9 @@ name: Add a project with library photos and the keyboard
 - tapOn: "Today"
 - runFlow: { when: { platform: Android }, commands: [{ scrollUntilVisible: { element: "Notes", centerElement: true } }] }
 - runFlow: { when: { platform: iOS }, commands: [{ scrollUntilVisible: { element: "Save project" } }] }
-- tapOn: "Notes"
+- tapOn: "Notes.*" # an iPhone reads the hint in the same breath
 - inputText: "Two strands held together. Size down for the brim, and block it flat."
-- assertVisible: "Notes"
+- assertVisible: "Notes.*"
 - takeScreenshot: project-5-notes-keyboard
 - runFlow: { when: { platform: Android }, commands: [hideKeyboard] }
 - scrollUntilVisible: { element: "Save project" }
