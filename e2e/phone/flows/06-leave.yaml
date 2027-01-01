@@ -4,6 +4,10 @@ name: The back gesture protects typing, and pages close in order
 - runFlow: { file: ../steps/sign-in.yaml, env: { PROJECTS: "3", PAID: "false", NEW: "false" } }
 - extendedWaitUntil: { visible: "Granny square blanket.*", timeout: 20000 }
 - tapOn: "Granny square blanket.*"
+- assertVisible: "Edit project"
+- runFlow: ../steps/swipe-back.yaml
+- assertVisible: "Search projects or people"
+- tapOn: "Granny square blanket.*"
 - tapOn: "Edit project"
 - tapOn: "Title"
 - inputText: " two"

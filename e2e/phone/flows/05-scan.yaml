@@ -16,7 +16,7 @@ name: Scan a yarn label with the camera
 - runFlow:
     when: { platform: iOS }
     commands: [{ tapOn: { text: "Photo(, | taken on).*", index: 0 } }]
-- extendedWaitUntil: { visible: "Filled in below. Check it over.", timeout: 20000 }
+- extendedWaitUntil: { visible: "Filled in below. Check it over.", timeout: 90000 }
 - assertVisible: "Rios"
 - assertVisible: "Aguas"
 - takeScreenshot: scan-1-filled

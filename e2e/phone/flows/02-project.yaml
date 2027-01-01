@@ -23,7 +23,8 @@ name: Add a project with library photos and the keyboard
 - tapOn: "Finished"
 - takeScreenshot: project-4-finished
 - tapOn: "Today"
-- scrollUntilVisible: { element: "Notes", centerElement: true }
+- runFlow: { when: { platform: Android }, commands: [{ scrollUntilVisible: { element: "Notes", centerElement: true } }] }
+- runFlow: { when: { platform: iOS }, commands: [{ scrollUntilVisible: { element: "Save project" } }] }
 - tapOn: "Notes"
 - inputText: "Two strands held together. Size down for the brim, and block it flat."
 - assertVisible: "Notes"

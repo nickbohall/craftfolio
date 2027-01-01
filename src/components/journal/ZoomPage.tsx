@@ -8,13 +8,41 @@ type Props = { width: number; height: number; active: boolean; onZoom: (zoomed: 
 
 /** One page of the photo viewer: pinch or double-tap to look closer, then drag around. */
 export function ZoomPage(props: Props) {
-  if (Platform.OS === 'android') return <AndroidZoom {...props} />;
-  // iPhones zoom a scroll view by themselves. Android ignores these settings.
-  const { width, height, children } = props;
+  return Platform.OS === 'android' ? <AndroidZoom {...props} /> : <AppleZoom {...props} />;
+}
+
+/** iPhones zoom a scroll view by themselves, which Android can't. Only the double-tap is ours. */
+function AppleZoom({ width, height, active, onZoom, children }: Props) {
+  const view = useRef<ScrollView>(null);
+  const zoomed = useRef(false);
+  const down = useRef({ x: 0, y: 0, single: true });
+  const tap = useRef({ at: 0, x: 0, y: 0 });
+  const show = (x: number, y: number, w: number, h: number) => (view.current as any)?.scrollResponderZoomTo({ x, y, width: w, height: h });
+  // Swiping to another photo, or turning the phone, starts again from the whole photo.
+  useEffect(() => { if (zoomed.current) show(0, 0, width, height); }, [active, width, height]);
+
+  function lift(e: GestureResponderEvent) {
+    const { pageX: x, pageY: y, timestamp } = e.nativeEvent;
+    if (e.nativeEvent.touches.length || !down.current.single || Math.hypot(x - down.current.x, y - down.current.y) > 10) { tap.current.at = 0; return; }
+    const last = tap.current;
+    tap.current = { at: timestamp, x, y };
+    if (!last.at || timestamp - last.at > 350 || Math.hypot(x - last.x, y - last.y) > 40) return;
+    tap.current.at = 0;
+    if (zoomed.current) return show(0, 0, width, height);
+    const [w, h] = [width / DOUBLE_TAP, height / DOUBLE_TAP];
+    show(Math.max(0, Math.min(width - w, x - w / 2)), Math.max(0, Math.min(height - h, y - h / 2)), w, h);
+  }
   return (
     <ScrollView
-      style={{ width, height }} contentContainerStyle={{ width, height }} maximumZoomScale={MAX} minimumZoomScale={1} bouncesZoom centerContent
-      showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}
+      ref={view} style={{ width, height }} contentContainerStyle={{ width, height }} maximumZoomScale={MAX} minimumZoomScale={1} bouncesZoom centerContent
+      showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false} scrollEventThrottle={16}
+      onScroll={(e) => {
+        const now = (e.nativeEvent.zoomScale ?? 1) > 1.01;
+        // While zoomed, the list must not take a quick drag for a swipe to the next photo.
+        if (now !== zoomed.current) { zoomed.current = now; onZoom(now); }
+      }}
+      onTouchStart={(e) => { down.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY, single: e.nativeEvent.touches.length < 2 }; }}
+      onTouchEnd={lift}
     >
       {children}
     </ScrollView>

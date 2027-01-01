@@ -12,7 +12,7 @@ const app = 'e2e/dist-ios/Craftfolio.app';
 const shots = resolve('e2e/shots/iphone');
 const photos = resolve('e2e/.tmp/photos');
 const env = {
-  ...process.env, E2E_PORT: port, E2E_PHOTOS: photos,
+  ...process.env, E2E_PORT: port, E2E_PHOTOS: photos, E2E_LOG: join(shots, 'backend.log'),
   MAESTRO_CLI_NO_ANALYTICS: '1', MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true', MAESTRO_DRIVER_STARTUP_TIMEOUT: '900000',
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -38,6 +38,8 @@ must(simctl('bootstatus', phone.udid, '-b'), 'Starting the virtual iPhone');
 simctl('spawn', phone.udid, 'defaults', 'write', 'com.apple.Accessibility', 'ReduceMotionEnabled', '-bool', 'true'); // steady screens
 must(simctl('addmedia', phone.udid, ...readdirSync(photos).map((f) => join(photos, f))), 'Adding photos');
 
+rmSync(shots, { recursive: true, force: true });
+mkdirSync(shots, { recursive: true });
 const healthy = () => fetch(`http://localhost:${port}/test/health`).then((r) => r.ok, () => false);
 if (await healthy()) { console.error(`Something is already using port ${port}. Stop it first, so the tests use a fresh backend.`); process.exit(1); }
 const backend = spawn(process.execPath, ['node_modules/tsx/dist/cli.mjs', 'e2e/server.ts'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
@@ -45,8 +47,6 @@ process.on('exit', () => backend.kill());
 await until('The local backend', 60, healthy);
 
 must(simctl('install', phone.udid, app), 'Installing the test app');
-rmSync(shots, { recursive: true, force: true });
-mkdirSync(shots, { recursive: true });
 const began = Date.now();
 console.log(`${new Date().toISOString()} starting the flows; load ${loadavg()[0].toFixed(1)}`);
 const flows = readdirSync('e2e/phone/flows').filter((f) => f.endsWith('.yaml') && (!names.length || names.some((n) => f.includes(n))));

@@ -3,7 +3,7 @@
 // Only Anthropic and RevenueCat responses are faked. Nothing here talks to the internet.
 import { createServer, type IncomingMessage } from 'node:http';
 import { createHmac, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PGlite, types } from '@electric-sql/pglite';
@@ -447,6 +447,8 @@ async function main() {
       res.writeHead(r.status, { ...(r.range && { 'content-range': r.range, 'access-control-expose-headers': 'content-range' }), 'content-type': r.type ?? 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' });
       res.end(payload);
     };
+    const began = Date.now();
+    if (process.env.E2E_LOG) res.on('close', () => appendFileSync(process.env.E2E_LOG!, `${new Date(began).toISOString().slice(11, 23)} ${req.method} ${req.url?.slice(0, 160)} ${res.writableFinished ? res.statusCode : 'cut off'} ${Date.now() - began} ms\n`));
     try {
       if (req.method === 'OPTIONS') return send({ status: 200, body: {} });
       const chunks: Buffer[] = [];

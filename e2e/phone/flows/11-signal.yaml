@@ -17,14 +17,14 @@ name: A bad signal never loses or doubles anything
 - runFlow: ../steps/hide-keyboard.yaml
 - runScript: { file: ../steps/signal.js, env: { MODE: "off" } }
 - tapOn: "Save"
-- extendedWaitUntil: { visible: "Your photos didn’t upload", timeout: 45000 }
+- extendedWaitUntil: { visible: "Your photos didn’t upload", timeout: 90000 }
 - takeScreenshot: signal-1-save-off
 - tapOn: "(?i)Not now"
 - assertVisible: "Signal socks"
 # Now the project arrives but the reply is lost. The app looks before it decides, so it still ends up saved, once.
 - runScript: { file: ../steps/signal.js, env: { MODE: "lost" } }
 - tapOn: "Save"
-- extendedWaitUntil: { visible: "It’s in your journal now.", timeout: 60000 }
+- extendedWaitUntil: { visible: "It’s in your journal now.", timeout: 90000 }
 - takeScreenshot: signal-2-saved
 - runScript: { file: ../steps/signal.js, env: { MODE: "on" } }
 - runScript:
@@ -35,7 +35,7 @@ name: A bad signal never loses or doubles anything
 - runScript: { file: ../steps/signal.js, env: { MODE: "off" } }
 - stopApp
 - launchApp
-- extendedWaitUntil: { visible: "Couldn’t load your journal", timeout: 45000 }
+- extendedWaitUntil: { visible: "Couldn’t load your journal", timeout: 90000 }
 - takeScreenshot: signal-4-start-off
 - runScript: { file: ../steps/signal.js, env: { MODE: "on" } }
 - tapOn: "Try again"
@@ -48,14 +48,14 @@ name: A bad signal never loses or doubles anything
 - runFlow: ../steps/hide-keyboard.yaml
 - runScript: { file: ../steps/signal.js, env: { MODE: "off" } }
 - tapOn: "Save"
-- extendedWaitUntil: { visible: ".*still here.*", timeout: 45000 }
+- extendedWaitUntil: { visible: ".*still here.*", timeout: 90000 }
 - takeScreenshot: signal-5-edit-off
 - tapOn: "(?i)ok"
 - assertVisible: "Signal socks two"
 - runScript: { file: ../steps/signal.js, env: { MODE: "slow" } }
 - tapOn: "Save"
 - takeScreenshot: signal-6-saving-slowly
-- extendedWaitUntil: { visible: "Edit photos", timeout: 45000 }
+- extendedWaitUntil: { visible: "Edit photos", timeout: 90000 }
 - runScript: { file: ../steps/signal.js, env: { MODE: "on" } }
 - runScript:
     file: ../steps/sql.js

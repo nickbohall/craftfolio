@@ -5,11 +5,13 @@ name: The keyboard never covers a sheet, and leaves no gap behind
 - extendedWaitUntil: { visible: "Granny square blanket.*", timeout: 20000 }
 - tapOn: "Granny square blanket.*"
 - tapOn: "Edit project"
-- assertVisible: "Pattern name"
+- runFlow: { when: { platform: Android }, commands: [{ assertVisible: "Pattern name" }] }
+- runFlow: { when: { platform: iOS }, commands: [{ assertVisible: "Hours spent" }] } # its last row
 - tapOn: "Title"
 - runFlow: ../steps/hide-keyboard.yaml
 # Before the fix, a blank strip hid this last row once the keyboard had been open.
-- assertVisible: "Pattern name"
+- runFlow: { when: { platform: Android }, commands: [{ assertVisible: "Pattern name" }] }
+- runFlow: { when: { platform: iOS }, commands: [{ assertVisible: "Hours spent" }] } # its last row
 - takeScreenshot: keyboard-1-closed
 - tapOn: "Cancel"
 - scrollUntilVisible: { element: ".*2 skeins.*", centerElement: true }
