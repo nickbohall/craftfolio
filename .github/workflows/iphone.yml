@@ -6,8 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       flows: { description: 'Words from flow names; empty runs all', default: '' }
+      device: { description: 'Such as iPhone 17 Pro Max or iPad Pro 13-inch (M5); empty picks the newest plain iPhone', default: '' }
 permissions: { contents: read }
-concurrency: { group: iphone, cancel-in-progress: true }
+concurrency: { group: 'iphone-${{ inputs.device }}', cancel-in-progress: true }
 jobs:
   iphone:
     runs-on: macos-26
@@ -39,7 +40,7 @@ jobs:
           echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
       - run: npx playwright install chromium --only-shell
       - run: node e2e/phone/ios-run.mjs $FLOWS
-        env: { FLOWS: '${{ inputs.flows }}' }
+        env: { FLOWS: '${{ inputs.flows }}', E2E_IPHONE: '${{ inputs.device }}' }
       - if: always()
         uses: actions/upload-artifact@v7
         with: { name: iphone-shots, path: e2e/shots/iphone, retention-days: 3, if-no-files-found: ignore }

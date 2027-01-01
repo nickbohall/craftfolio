@@ -29,8 +29,8 @@ if (!existsSync(join(photos, '0.jpg'))) must(spawnSync('npx tsx e2e/phone/photos
 // The newest plain iPhone this Mac has.
 const list = Object.entries(JSON.parse(must(simctl('list', 'devices', 'available', '-j'), 'Listing phones')).devices)
   .filter(([system]) => system.includes('iOS')).sort(([a], [b]) => b.localeCompare(a, 'en', { numeric: true })).flatMap(([system, d]) => d.map((x) => ({ ...x, system })));
-const phone = list.find((d) => d.name === process.env.E2E_IPHONE) ?? list.find((d) => /^iPhone \d+$/.test(d.name));
-if (!phone) { console.error('No virtual iPhone found.'); process.exit(1); }
+const phone = process.env.E2E_IPHONE ? list.find((d) => d.name === process.env.E2E_IPHONE) : list.find((d) => /^iPhone \d+$/.test(d.name));
+if (!phone) { console.error(`No such phone. This Mac has: ${[...new Set(list.map((d) => d.name))].join(', ')}`); process.exit(1); }
 console.log(`Starting ${phone.name}, ${phone.system.split('.').pop()}…`);
 // The on-screen keyboard always shown, as on a real phone.
 spawnSync('defaults', ['write', 'com.apple.iphonesimulator', 'ConnectHardwareKeyboard', '-bool', 'false']);
