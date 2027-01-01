@@ -14,7 +14,8 @@ name: The keyboard never covers a sheet, and leaves no gap behind
 - runFlow: { when: { platform: iOS }, commands: [{ assertVisible: "Hours spent" }] } # its last row
 - takeScreenshot: keyboard-1-closed
 - tapOn: "Cancel"
-- scrollUntilVisible: { element: ".*2 skeins.*", centerElement: true }
+- runFlow: { when: { platform: Android }, commands: [{ scrollUntilVisible: { element: ".*2 skeins.*", centerElement: true } }] }
+- runFlow: { when: { platform: iOS }, commands: [{ scrollUntilVisible: { element: ".*2 skeins.*" } }] }
 - tapOn: ".*2 skeins.*"
 - assertVisible: "Amount used"
 - waitForAnimationToEnd: { timeout: 3000 }

@@ -380,7 +380,10 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
             </>
           ) : (
             <>
-              <TouchableOpacity style={styles.scan} onPress={scan} disabled={scanning || saving} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Scan a label">
+              <TouchableOpacity
+                style={styles.scan} onPress={scan} disabled={scanning || saving} activeOpacity={0.8} accessibilityRole="button" accessibilityLabel="Scan a label"
+                accessibilityValue={{ text: scanning ? 'Reading the label' : scanned ? 'Filled in below. Check it over.' : undefined }}
+              >
                 {scanning ? <ActivityIndicator color={Colors.onLavender} style={styles.scanIcon} /> : <Ionicons name="camera" size={26} color={Colors.onLavender} style={styles.scanIcon} />}
                 <View style={styles.scanWords}>
                   <Text style={styles.scanTitle}>{scanning ? 'Reading the label' : 'Scan a label'}</Text>

@@ -1,30 +1,14 @@
-appId: com.getcraftfolio.app.e2e
+appId: com.apple.Preferences
 name: TEMP swipes
 ---
-- runFlow: { file: ../steps/sign-in.yaml, env: { PROJECTS: "3", PAID: "false", NEW: "false" } }
-- extendedWaitUntil: { visible: "Granny square blanket.*", timeout: 20000 }
-- runFlow: { when: { visible: "Search projects or people" }, commands: [{ tapOn: "Granny square blanket.*" }] }
-- assertVisible: "Edit project"
-- swipe: { start: "0%,80%", end: "90%,80%", duration: 300 }
+- launchApp
 - waitForAnimationToEnd
-- takeScreenshot: swipe-0-y80-x0-d300
-- runFlow: { when: { visible: "Search projects or people" }, commands: [{ tapOn: "Granny square blanket.*" }] }
-- assertVisible: "Edit project"
-- swipe: { start: "1%,80%", end: "90%,80%", duration: 300 }
+- tapOn: "General"
 - waitForAnimationToEnd
-- takeScreenshot: swipe-1-y80-x1-d300
-- runFlow: { when: { visible: "Search projects or people" }, commands: [{ tapOn: "Granny square blanket.*" }] }
-- assertVisible: "Edit project"
-- swipe: { start: "0%,80%", end: "90%,80%", duration: 800 }
+- takeScreenshot: control-1-general
+- swipe: { start: "0%,60%", end: "90%,60%", duration: 300 }
 - waitForAnimationToEnd
-- takeScreenshot: swipe-2-y80-x0-d800
-- runFlow: { when: { visible: "Search projects or people" }, commands: [{ tapOn: "Granny square blanket.*" }] }
-- assertVisible: "Edit project"
-- swipe: { start: "0%,30%", end: "90%,30%", duration: 300 }
+- takeScreenshot: control-2-swiped
+- swipe: { start: "1%,60%", end: "90%,60%", duration: 800 }
 - waitForAnimationToEnd
-- takeScreenshot: swipe-3-y30-x0-d300
-- runFlow: { when: { visible: "Search projects or people" }, commands: [{ tapOn: "Granny square blanket.*" }] }
-- assertVisible: "Edit project"
-- swipe: { start: "0%,30%", end: "90%,30%", duration: 800 }
-- waitForAnimationToEnd
-- takeScreenshot: swipe-4-y30-x0-d800
+- takeScreenshot: control-3-swiped-again
