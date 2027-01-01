@@ -50,7 +50,15 @@ must(simctl('install', phone.udid, app), 'Installing the test app');
 const began = Date.now();
 console.log(`${new Date().toISOString()} starting the flows; load ${loadavg()[0].toFixed(1)}`);
 const flows = readdirSync('e2e/phone/flows').filter((f) => f.endsWith('.yaml') && (!names.length || names.some((n) => f.includes(n))));
-const run = spawnSync('maestro', ['--device', phone.udid, 'test', '--test-output-dir', shots, '-e', `PORT=${port}`, ...flows.map((f) => `e2e/phone/flows/${f}`)], { env, stdio: 'inherit' });
+const play = () => spawnSync('maestro', ['--device', phone.udid, 'test', '--test-output-dir', shots, '-e', `PORT=${port}`, ...flows.map((f) => `e2e/phone/flows/${f}`)], { env, stdio: 'inherit' });
+// Maestro's own driver sometimes dies on a busy Mac, and every flow after it fails. That says nothing about the app, so start over, once.
+const driverDied = () => readdirSync(shots, { recursive: true }).some((f) => /xctest_runner.*\.log$/.test(f) && readFileSync(join(shots, f), 'utf8').includes('Restarting after unexpected exit'));
+let run = play();
+if (run.status !== 0 && driverDied()) {
+  console.log('Maestro lost its connection to the phone. Playing the flows again.');
+  for (const f of readdirSync(shots)) if (f !== 'backend.log') rmSync(join(shots, f), { recursive: true, force: true });
+  run = play();
+}
 
 const reports = join(homedir(), 'Library', 'Logs', 'DiagnosticReports');
 const crashes = existsSync(reports) ? readdirSync(reports).filter((f) => f.startsWith('Craftfolio') && statSync(join(reports, f)).mtimeMs > began) : [];

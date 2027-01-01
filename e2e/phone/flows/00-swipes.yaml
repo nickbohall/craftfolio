@@ -1,14 +1,26 @@
-appId: com.apple.Preferences
+appId: com.getcraftfolio.app.e2e
 name: TEMP swipes
 ---
-- launchApp
-- waitForAnimationToEnd
-- tapOn: "General"
-- waitForAnimationToEnd
-- takeScreenshot: control-1-general
-- swipe: { start: "0%,60%", end: "90%,60%", duration: 300 }
-- waitForAnimationToEnd
-- takeScreenshot: control-2-swiped
+- runFlow: { file: ../steps/sign-in.yaml, env: { PROJECTS: "3", PAID: "false", NEW: "false" } }
+- tapOn: "Granny square blanket.*"
+- assertVisible: "Edit project"
 - swipe: { start: "1%,60%", end: "90%,60%", duration: 800 }
 - waitForAnimationToEnd
-- takeScreenshot: control-3-swiped-again
+- takeScreenshot: swipe-1-below-photo
+- runFlow: { when: { visible: "Search projects or people" }, commands: [{ tapOn: "Granny square blanket.*" }] }
+- assertVisible: "Edit project"
+- swipe: { start: "1%,30%", end: "90%,30%", duration: 800 }
+- waitForAnimationToEnd
+- takeScreenshot: swipe-2-on-photo
+- runFlow: { when: { visible: "Search projects or people" }, commands: [{ tapOn: "Granny square blanket.*" }] }
+- tapOn: "Edit project"
+- swipe: { start: "1%,60%", end: "90%,60%", duration: 800 }
+- waitForAnimationToEnd
+- takeScreenshot: swipe-3-form-unchanged
+- runFlow: { when: { visible: "Share" }, commands: [{ tapOn: "Edit project" }] }
+- tapOn: "Title"
+- inputText: " two"
+- pressKey: Enter
+- swipe: { start: "1%,60%", end: "90%,60%", duration: 800 }
+- waitForAnimationToEnd
+- takeScreenshot: swipe-4-form-changed
