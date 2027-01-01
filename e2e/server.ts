@@ -486,6 +486,7 @@ async function main() {
     }
   });
   await loadFunctions();
+  server.keepAliveTimeout = 600_000; // the usual 5 s can close a connection just as a test uses it again
   server.listen(PORT, () => console.log(`Craftfolio test app and backend: ${BASE}`));
 }
 main().catch((e) => { console.error(e); process.exit(1); });
