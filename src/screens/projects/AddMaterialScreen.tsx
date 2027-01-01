@@ -13,7 +13,7 @@ import { StashFields, SwitchRow } from '../../components/materials/StashAmount';
 import { UseMaterial, UsedAmount } from '../../components/materials/UseMaterial';
 import { NUMBER_ERROR, blankForm, buildMaterial, formFields, formFromRecord, stockBeforeUse, usedText, withScan, withType } from '../../components/materials/form';
 import type { FieldKey, FormErrors, MaterialForm, MaterialRecord } from '../../components/materials/form';
-import { readLabel, takeLabelPhoto } from '../../components/materials/scanLabel';
+import { mayReadLabels, readLabel, takeLabelPhoto } from '../../components/materials/scanLabel';
 import { KeyboardSpace } from '../../components/KeyboardSpace';
 import { Colors } from '../../constants/colors';
 import { Fonts, GUTTER, Radius, Space, Typography } from '../../constants/typography';
@@ -187,6 +187,7 @@ export default function AddMaterialScreen({ route, navigation }: Props) {
   async function scan() {
     if (!(await whenReady())) return navigation.navigate('Upgrade');
     try {
+      if (!user || !(await mayReadLabels(user.id))) return;
       const photo = await takeLabelPhoto();
       if (!photo) return;
       setScanning(true);

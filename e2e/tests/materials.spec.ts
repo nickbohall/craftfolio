@@ -556,9 +556,36 @@ test('stash list: search, filter that clears itself, remove', async ({ page }) =
 
 // These share one "next scan" reply, so they run in order.
 test.describe.serial('scanning', () => {
+  /** The question about sending photos to an AI company comes up once per account. */
+  const allow = async (page: Page) => {
+    const asked = await page.evaluate(() => (window as any).askedAboutAi);
+    if (asked) return;
+    await answer(page, 'Allow');
+    await page.evaluate(() => { (window as any).askedAboutAi = true; });
+  };
+
+  test('asks before sending a photo to an AI company, and remembers only a yes', async ({ page }) => {
+    await setup(page, [], { paid: true });
+    await openAdd(page);
+    let sent = 0;
+    page.on('request', (r) => { if (r.url().includes('scan-material-label') && r.method() === 'POST') sent++; });
+    await button(page, 'Scan a label').click();
+    await expect(dialog(page)).toContainText('Anthropic');
+    await answer(page, 'Not now');
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(page.getByText('Take a photo and we’ll fill this in.')).toBeVisible();
+    expect(sent).toBe(0);
+    await scan(page, { brand: 'DMC', material_type: 'yarn' });
+    expect(sent).toBe(1);
+    await button(page, 'Scan a label').click();
+    await expect.poll(() => sent).toBe(2);
+    await expect(dialog(page)).toHaveCount(0);
+  });
+
   const scan = async (page: Page, reply: object) => {
     await control(page, 'next-scan', { text: JSON.stringify(reply) });
     await button(page, 'Scan a label').click();
+    await allow(page);
     await expect(page.getByText('Filled in below. Check it over.')).toBeVisible();
   };
 
@@ -586,6 +613,7 @@ test.describe.serial('scanning', () => {
     await openAdd(page);
     await page.route(/functions\/v1\/scan-material-label/, (r) => r.fulfill({ json: { brand: { a: 1 }, color_code: 498, material_type: 'yarn', needle_size_mm: 5 } }));
     await button(page, 'Scan a label').click();
+    await allow(page);
     await expect(input(page, 'Color code')).toHaveValue('498');
     await expect(input(page, 'Brand')).toHaveValue('');
   });
@@ -615,6 +643,7 @@ test.describe.serial('scanning', () => {
     await fill(page, 'Brand', 'Mine');
     await control(page, 'next-scan', { status: 500 });
     await button(page, 'Scan a label').click();
+    await allow(page);
     await expect(page.getByText('Take a photo and we’ll fill this in.')).toBeVisible();
     await expect(input(page, 'Brand')).toHaveValue('Mine');
     await expect(dialog(page)).toHaveCount(0);

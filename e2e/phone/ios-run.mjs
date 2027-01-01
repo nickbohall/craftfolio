@@ -29,8 +29,8 @@ if (!existsSync(join(photos, '0.jpg'))) must(spawnSync('npx tsx e2e/phone/photos
 // The newest plain iPhone this Mac has.
 const list = Object.entries(JSON.parse(must(simctl('list', 'devices', 'available', '-j'), 'Listing phones')).devices)
   .filter(([system]) => system.includes('iOS')).sort(([a], [b]) => b.localeCompare(a, 'en', { numeric: true })).flatMap(([system, d]) => d.map((x) => ({ ...x, system })));
-const phone = list.find((d) => d.name === process.env.E2E_IPHONE) ?? list.find((d) => /^iPhone \d+$/.test(d.name));
-if (!phone) { console.error('No virtual iPhone found.'); process.exit(1); }
+const phone = process.env.E2E_IPHONE ? list.find((d) => d.name === process.env.E2E_IPHONE) : list.find((d) => /^iPhone \d+$/.test(d.name));
+if (!phone) { console.error(`No such phone. This Mac has: ${[...new Set(list.map((d) => d.name))].join(', ')}`); process.exit(1); }
 console.log(`Starting ${phone.name}, ${phone.system.split('.').pop()}…`);
 // The on-screen keyboard always shown, as on a real phone.
 spawnSync('defaults', ['write', 'com.apple.iphonesimulator', 'ConnectHardwareKeyboard', '-bool', 'false']);
@@ -50,7 +50,7 @@ must(simctl('install', phone.udid, app), 'Installing the test app');
 const began = Date.now();
 console.log(`${new Date().toISOString()} starting the flows; load ${loadavg()[0].toFixed(1)}`);
 const flows = readdirSync('e2e/phone/flows').filter((f) => f.endsWith('.yaml') && (!names.length || names.some((n) => f.includes(n))));
-const play = () => spawnSync('maestro', ['--device', phone.udid, 'test', '--test-output-dir', shots, '-e', `PORT=${port}`, ...flows.map((f) => `e2e/phone/flows/${f}`)], { env, stdio: 'inherit' });
+const play = () => spawnSync('maestro', ['--device', phone.udid, 'test', '--test-output-dir', shots, '-e', `PORT=${port}`, '-e', `IPAD=${phone.name.startsWith('iPad')}`, ...flows.map((f) => `e2e/phone/flows/${f}`)], { env, stdio: 'inherit' });
 // Maestro's own driver sometimes dies on a busy Mac, and every flow after it fails. That says nothing about the app, so start over, once.
 const driverDied = () => readdirSync(shots, { recursive: true }).some((f) => /xctest_runner.*\.log$/.test(f) && readFileSync(join(shots, f), 'utf8').includes('Restarting after unexpected exit'));
 let run = play();

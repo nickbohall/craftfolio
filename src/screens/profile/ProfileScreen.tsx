@@ -14,7 +14,7 @@ import { sharePortfolio } from '../../lib/sharing';
 import { accountIsGone, signOut, supabase } from '../../lib/supabase';
 import { MAX_NAME_LENGTH, cleanName } from '../../lib/validation';
 
-const SUPPORT = 'support@getcraftfolio.com';
+const SUPPORT = 'getcraftfolio@gmail.com';
 const PRIVACY_URL = 'https://getcraftfolio.com/privacy';
 
 export default function ProfileScreen() {
