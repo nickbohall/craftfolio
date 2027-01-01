@@ -20,6 +20,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 17 }
+      - run: sudo mdutil -a -i off # no search indexing: it slows the virtual iPhone
       - run: npm ci --no-audit --no-fund
       - id: app
         uses: actions/cache/restore@v6

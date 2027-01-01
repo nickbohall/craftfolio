@@ -3,7 +3,7 @@
 //   node e2e/phone/ios-run.mjs project stash    only these flows
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, loadavg } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const names = process.argv.slice(2).filter((a) => !a.startsWith('--'));
@@ -13,7 +13,7 @@ const shots = resolve('e2e/shots/iphone');
 const photos = resolve('e2e/.tmp/photos');
 const env = {
   ...process.env, E2E_PORT: port, E2E_PHOTOS: photos,
-  MAESTRO_CLI_NO_ANALYTICS: '1', MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true', MAESTRO_DRIVER_STARTUP_TIMEOUT: '300000',
+  MAESTRO_CLI_NO_ANALYTICS: '1', MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED: 'true', MAESTRO_DRIVER_STARTUP_TIMEOUT: '900000',
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const simctl = (...a) => spawnSync('xcrun', ['simctl', ...a], { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -48,6 +48,7 @@ must(simctl('install', phone.udid, app), 'Installing the test app');
 rmSync(shots, { recursive: true, force: true });
 mkdirSync(shots, { recursive: true });
 const began = Date.now();
+console.log(`${new Date().toISOString()} starting the flows; load ${loadavg()[0].toFixed(1)}`);
 const flows = readdirSync('e2e/phone/flows').filter((f) => f.endsWith('.yaml') && (!names.length || names.some((n) => f.includes(n))));
 const run = spawnSync('maestro', ['--device', phone.udid, 'test', '--test-output-dir', shots, '-e', `PORT=${port}`, ...flows.map((f) => `e2e/phone/flows/${f}`)], { env, stdio: 'inherit' });
 
