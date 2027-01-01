@@ -34,7 +34,7 @@ const recoveryCodes = new Map<string, string>(); // email -> the code the reset 
 // A bad signal, for the phone tests. off: nothing gets through; lost: changes are saved but the reply never arrives; slow: 3 s each.
 let signal: 'on' | 'off' | 'lost' | 'slow' = 'on';
 
-// Android can't draw SVG, so phone runs use JPEG copies made by e2e/android/photos.mjs.
+// Android can't draw SVG, so phone runs use JPEG copies made by e2e/phone/photos.mts.
 const PHOTO_DIR = process.env.E2E_PHOTOS;
 const photo = (n: number) => PHOTO_DIR ? readFileSync(join(PHOTO_DIR, `${n % PHOTO_COUNT}.jpg`)) : Buffer.from(photoSvg(n));
 

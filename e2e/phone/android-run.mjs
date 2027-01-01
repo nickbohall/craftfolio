@@ -5,7 +5,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { androidEnv } from './env.mjs';
+import { androidEnv } from './android-env.mjs';
 
 const args = process.argv.slice(2);
 const names = args.filter((a) => !a.startsWith('--'));
@@ -23,7 +23,7 @@ async function until(what, seconds, ready) {
 }
 
 if (!existsSync(apk)) { console.error('No test app yet. Run: npm run phone:build'); process.exit(1); }
-if (!existsSync(join(photos, '0.jpg'))) must(spawnSync('npx tsx e2e/android/photos.mts', { shell: true, env, encoding: 'utf8' }), 'Making sample photos');
+if (!existsSync(join(photos, '0.jpg'))) must(spawnSync('npx tsx e2e/phone/photos.mts', { shell: true, env, encoding: 'utf8' }), 'Making sample photos');
 
 const booted = () => adb('shell', 'getprop', 'sys.boot_completed').stdout?.trim() === '1';
 if (!booted()) {
@@ -53,9 +53,9 @@ adb('logcat', '-c');
 
 rmSync(shots, { recursive: true, force: true });
 mkdirSync(shots, { recursive: true });
-const flows = readdirSync('e2e/android/flows').filter((f) => f.endsWith('.yaml') && (!names.length || names.some((n) => f.includes(n))));
+const flows = readdirSync('e2e/phone/flows').filter((f) => f.endsWith('.yaml') && (!names.length || names.some((n) => f.includes(n))));
 const emulator = adb('get-serialno').stdout.trim(); // a real phone may be plugged in too
-const run = spawnSync(`maestro.bat --device ${emulator} test --test-output-dir "${shots}" -e PORT=${port} ${flows.map((f) => `"e2e/android/flows/${f}"`).join(' ')}`, { shell: true, env, stdio: 'inherit' });
+const run = spawnSync(`maestro.bat --device ${emulator} test --test-output-dir "${shots}" -e PORT=${port} ${flows.map((f) => `"e2e/phone/flows/${f}"`).join(' ')}`, { shell: true, env, stdio: 'inherit' });
 
 const crashes = adb('logcat', '-d', '-s', 'AndroidRuntime:E', 'ReactNativeJS:E').stdout.split('\n').filter((l) => /FATAL|ReactNativeJS/.test(l) && !l.includes('[RevenueCat]')); // the test store key is fake
 if (crashes.length) console.log(`\nThe app logged errors:\n${[...new Set(crashes)].slice(0, 20).join('\n')}`);

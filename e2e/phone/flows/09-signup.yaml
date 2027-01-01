@@ -3,8 +3,7 @@ name: A new person signs up and reaches an empty journal
 ---
 - runScript: { file: ../steps/signal.js, env: { MODE: "on" } }
 - runScript: ../steps/new-person.js
-- launchApp: { clearState: true }
-- extendedWaitUntil: { visible: "Your handmade portfolio.", timeout: 30000 }
+- runFlow: ../steps/fresh-start.yaml
 - takeScreenshot: signup-1-start
 - scrollUntilVisible: { element: "New here.*" }
 - tapOn: "New here.*"
@@ -16,8 +15,7 @@ name: A new person signs up and reaches an empty journal
 - inputText: "short"
 - waitForAnimationToEnd: { timeout: 3000 }
 - takeScreenshot: signup-2-keyboard
-- hideKeyboard
-- tapOn: "Create account"
+- runFlow: { file: ../steps/submit.yaml, env: { BUTTON: "Create account" } }
 - assertVisible: ".*8 characters.*"
 - takeScreenshot: signup-3-too-short
 - tapOn: "Password"
@@ -29,8 +27,7 @@ name: A new person signs up and reaches an empty journal
 - assertVisible: "${output.person.email}"
 - tapOn: "Password"
 - inputText: "short-but-longer-now"
-- hideKeyboard
-- tapOn: "Sign in"
+- runFlow: { file: ../steps/submit.yaml, env: { BUTTON: "Sign in" } }
 - assertVisible: ".*confirm.*"
 - takeScreenshot: signup-5-not-confirmed
 - runScript: ../steps/confirm.js
@@ -41,8 +38,7 @@ name: A new person signs up and reaches an empty journal
 - assertVisible: "What should we call you\\?"
 - waitForAnimationToEnd: { timeout: 3000 }
 - takeScreenshot: signup-7-name
-- hideKeyboard
-- tapOn: "Start my journal"
+- runFlow: { file: ../steps/submit.yaml, env: { BUTTON: "Start my journal" } }
 - extendedWaitUntil: { visible: "What have you made\\?", timeout: 15000 }
 - takeScreenshot: signup-8-journal
 - stopApp

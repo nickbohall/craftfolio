@@ -7,14 +7,14 @@ name: A bad signal never loses or doubles anything
 # Saving a new project with photos while nothing gets through.
 - tapOn: "Add project"
 - tapOn: ".*Choose from library"
-- tapOn: { text: "Photo taken on.*", index: 0 }
-- tapOn: { text: "Photo taken on.*", index: 1 }
+- tapOn: { text: "Photo(, | taken on).*", index: 0 }
+- tapOn: { text: "Photo(, | taken on).*", index: 1 }
 - tapOn: "(Add|Done).*"
 - extendedWaitUntil: { visible: "Cover photo, 1 of 2", timeout: 15000 }
 - tapOn: "Next"
 - tapOn: "Title"
 - inputText: "Signal socks"
-- hideKeyboard
+- runFlow: ../steps/hide-keyboard.yaml
 - runScript: { file: ../steps/signal.js, env: { MODE: "off" } }
 - tapOn: "Save"
 - extendedWaitUntil: { visible: "Your photos didn’t upload", timeout: 45000 }
@@ -45,7 +45,7 @@ name: A bad signal never loses or doubles anything
 - tapOn: "Edit project"
 - tapOn: "Title"
 - inputText: " two"
-- hideKeyboard
+- runFlow: ../steps/hide-keyboard.yaml
 - runScript: { file: ../steps/signal.js, env: { MODE: "off" } }
 - tapOn: "Save"
 - extendedWaitUntil: { visible: ".*still here.*", timeout: 45000 }

@@ -1,0 +1,5 @@
+appId: com.getcraftfolio.app.e2e
+---
+# Closes a dialog or the share sheet: the back button on Android, the button named in BUTTON on an iPhone.
+- runFlow: { when: { platform: Android }, commands: [back] }
+- runFlow: { when: { platform: iOS }, commands: [{ tapOn: "${BUTTON}" }] }

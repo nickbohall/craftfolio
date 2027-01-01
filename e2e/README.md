@@ -23,7 +23,7 @@ Nothing here can reach the live project: `.env` is ignored and non-local request
 The same app and local backend, but the real Android build, keyboard, photo picker and layout.
 
     npm run phone:build              # build the test app on this PC (add -- --clean after changing app.json or native packages)
-    npm run phone                    # start the phone, install, play every flow in e2e/android/flows
+    npm run phone                    # start the phone, install, play every flow in e2e/phone/flows
     npm run phone -- project         # only flows with "project" in the name
     npm run phone -- --show          # open the phone in a window, if it isn't running yet
 

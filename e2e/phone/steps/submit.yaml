@@ -1,0 +1,5 @@
+appId: com.getcraftfolio.app.e2e
+---
+# Sends a form after typing in its last field: the button named in BUTTON on Android, Return on an iPhone.
+- runFlow: { when: { platform: Android }, commands: [hideKeyboard, { tapOn: "${BUTTON}" }] }
+- runFlow: { when: { platform: iOS }, commands: [{ pressKey: Enter }] }

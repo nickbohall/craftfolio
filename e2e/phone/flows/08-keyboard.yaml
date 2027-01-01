@@ -7,7 +7,7 @@ name: The keyboard never covers a sheet, and leaves no gap behind
 - tapOn: "Edit project"
 - assertVisible: "Pattern name"
 - tapOn: "Title"
-- hideKeyboard
+- runFlow: ../steps/hide-keyboard.yaml
 # Before the fix, a blank strip hid this last row once the keyboard had been open.
 - assertVisible: "Pattern name"
 - takeScreenshot: keyboard-1-closed

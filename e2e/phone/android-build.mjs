@@ -2,7 +2,7 @@
 // It has its own package name, so it can sit next to the Google Play version on the same phone.
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { androidEnv } from './env.mjs';
+import { androidEnv } from './android-env.mjs';
 
 const port = process.env.E2E_PORT ?? '4810';
 const env = {

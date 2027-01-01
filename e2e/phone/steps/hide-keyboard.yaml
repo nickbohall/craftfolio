@@ -1,0 +1,5 @@
+appId: com.getcraftfolio.app.e2e
+---
+- runFlow: { when: { platform: Android }, commands: [hideKeyboard] }
+# iPhones have no back button for this. Return closes the keyboard in a one-line field.
+- runFlow: { when: { platform: iOS }, commands: [{ pressKey: Enter }] }

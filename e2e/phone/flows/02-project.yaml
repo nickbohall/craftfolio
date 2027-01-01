@@ -5,9 +5,9 @@ name: Add a project with library photos and the keyboard
 - extendedWaitUntil: { visible: "What have you made?", timeout: 20000 }
 - tapOn: ".*(Add|Start) your first project"
 - tapOn: ".*Choose from library"
-- tapOn: { text: "Photo taken on.*", index: 0 }
-- tapOn: { text: "Photo taken on.*", index: 1 }
-- tapOn: { text: "Photo taken on.*", index: 2 }
+- tapOn: { text: "Photo(, | taken on).*", index: 0 }
+- tapOn: { text: "Photo(, | taken on).*", index: 1 }
+- tapOn: { text: "Photo(, | taken on).*", index: 2 }
 - takeScreenshot: project-1-picker
 - tapOn: "(Add|Done).*"
 - extendedWaitUntil: { visible: "Cover photo, 1 of 3", timeout: 15000 }
@@ -19,7 +19,7 @@ name: Add a project with library photos and the keyboard
 - tapOn: "Made for"
 - inputText: "Gran"
 - takeScreenshot: project-3-made-for
-- hideKeyboard
+- runFlow: ../steps/hide-keyboard.yaml
 - tapOn: "Finished"
 - takeScreenshot: project-4-finished
 - tapOn: "Today"
@@ -28,7 +28,7 @@ name: Add a project with library photos and the keyboard
 - inputText: "Two strands held together. Size down for the brim, and block it flat."
 - assertVisible: "Notes"
 - takeScreenshot: project-5-notes-keyboard
-- hideKeyboard
+- runFlow: { when: { platform: Android }, commands: [hideKeyboard] }
 - scrollUntilVisible: { element: "Save project" }
 - tapOn: "Save project"
 - extendedWaitUntil: { visible: "It’s in your journal now.", timeout: 30000 }
