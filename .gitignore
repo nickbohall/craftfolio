@@ -31,8 +31,19 @@ yarn-error.*
 *.pem
 
 # local env files
-.env
-.env*.local
+.env*
+!.env.example
+
+# store and signing credentials
+*.keystore
+credentials.json
+credentials/
+*service-account*.json
+
+# this PC only
+.claude/settings.local.json
+marketing/numbers.csv
+marketing/sent.json
 
 # Supabase
 supabase/.temp/
