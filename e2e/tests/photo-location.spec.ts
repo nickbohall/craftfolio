@@ -1,4 +1,4 @@
-import { test, expect, control } from '../fixtures';
+import { test, expect, control, sql } from '../fixtures';
 
 /** The start of a photo file: sideways rotation plus a GPS latitude, in either byte order, and the same again as text. */
 function photo(little: boolean) {
@@ -26,14 +26,20 @@ test('the location remover blanks GPS and nothing else, and only for the owner o
   for (const [name, data] of Object.entries(originals)) {
     expect((await page.request.post(`/storage/v1/object/project-photos/${a.id}/${name}`, { data, headers: { authorization: `Bearer ${token}`, 'content-type': 'image/jpeg' } })).status()).toBe(200);
   }
-  const run = (key: string, apply = false) => page.request.post('/functions/v1/strip-photo-location', { data: { apply }, headers: { authorization: `Bearer ${key}` } });
+  const call = (pass: unknown, apply = false) => page.request.post('/functions/v1/strip-photo-location', { data: { pass, apply }, headers: { authorization: `Bearer ${token}` } });
+  const makePass = async (age = '0 min') => (await sql(page, `insert into maintenance_passes (created_at) values (now() - interval '${age}') returning id`))[0].id;
+  const run = async (apply = false) => (await call(await makePass(), apply)).json();
   const read = async (name: string) => Buffer.from(await (await page.request.get(`/storage/v1/object/public/project-photos/${a.id}/${name}`)).body());
 
-  expect((await run(token, true)).status()).toBe(401);
-  expect(await (await run('local-service-key')).json()).toMatchObject({ with_location: 2, cleaned: 0, failed: 0 });
+  const used = await makePass();
+  expect((await call(used)).status()).toBe(200);
+  for (const bad of [undefined, 'x', a.id, used, await makePass('11 min')]) expect((await call(bad, true)).status()).toBe(401);
+  const rest = await page.request.get('/rest/v1/maintenance_passes?select=id', { headers: { authorization: `Bearer ${token}` } });
+  expect(rest.status()).toBe(403);
+  expect(await run()).toMatchObject({ with_location: 2, cleaned: 0, failed: 0 });
   expect(await read('intel.jpg')).toEqual(originals['intel.jpg']); // counting changes nothing
 
-  expect(await (await run('local-service-key', true)).json()).toMatchObject({ with_location: 2, cleaned: 2, failed: 0 });
+  expect(await run(true)).toMatchObject({ with_location: 2, cleaned: 2, failed: 0 });
   for (const [name, before] of Object.entries(originals)) {
     const after = await read(name);
     expect(after.length).toBe(before.length);
@@ -44,5 +50,5 @@ test('the location remover blanks GPS and nothing else, and only for the owner o
     expect(text).toContain('tiff:Make="Apple"');
     expect(text).toContain('picture data stays');
   }
-  expect(await (await run('local-service-key', true)).json()).toMatchObject({ with_location: 0, cleaned: 0, failed: 0 });
+  expect(await run(true)).toMatchObject({ with_location: 0, cleaned: 0, failed: 0 });
 });

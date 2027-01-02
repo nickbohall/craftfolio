@@ -1,14 +1,15 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 // Removes the GPS location from stored photos. App v1.0.0 uploads some photos with it; later versions don't.
-// Run it by hand from the Supabase dashboard (Test, role: service role) until v1.0.0 is gone:
-//   {}                 counts photos that still hold a location
-//   { "apply": true }  blanks it, and checks each file afterwards
+// Run it from the Supabase dashboard (Test) until v1.0.0 is gone. Each run needs a fresh pass (see 00014):
+//   { "pass": "..." }                 counts photos that still hold a location
+//   { "pass": "...", "apply": true }  blanks it, and checks each file afterwards
 // Only the location's own bytes change, so the picture, its rotation and the file size stay the same.
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const TYPE_BYTES = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
 
 /** Blanks every GPS block in a JPEG or HEIC, in place. Returns how many bytes changed. */
@@ -55,10 +56,14 @@ function reply(status: number, body: Record<string, unknown>): Response {
 }
 
 Deno.serve(async (req: Request) => {
-  const token = req.headers.get("Authorization")?.replace(/^Bearer /i, "");
-  if (!SUPABASE_SERVICE_ROLE_KEY || token !== SUPABASE_SERVICE_ROLE_KEY) return reply(401, { error: "Service role only" });
-  const apply = (await req.json().catch(() => null))?.apply === true;
-  const bucket = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY).storage.from("project-photos");
+  const body = await req.json().catch(() => null);
+  if (typeof body?.pass !== "string" || !UUID.test(body.pass)) return reply(401, { error: "Needs a pass" });
+  const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+  // Deleting it is what makes it work only once.
+  const { data: used, error: passError } = await admin.from("maintenance_passes").delete().eq("id", body.pass).select("created_at");
+  if (passError || !used?.length || Date.now() - Date.parse(used[0].created_at) > 10 * 60_000) return reply(401, { error: "Needs a pass" });
+  const apply = body.apply === true;
+  const bucket = admin.storage.from("project-photos");
   const result = { checked: 0, with_location: 0, cleaned: 0, failed: 0 };
 
   const list = async (folder: string) => {
