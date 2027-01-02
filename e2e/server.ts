@@ -298,10 +298,13 @@ async function handleStorage(path: string, method: string, raw: Buffer, body: an
     return { status: 200, raw: f, type: f.subarray(0, 4).toString() === '<svg' ? 'image/svg+xml' : 'image/jpeg' };
   }
   const list = path.match(/^object\/list\/([^/]+)$/);
-  if (list) {
-    const rows = await asCaller(claims, `select id, name, created_at from storage.objects
-      where bucket_id = ${lit(list[1])} and name like ${lit(`${body.prefix}/%`)} order by name limit ${Number(body.limit ?? 100)}`);
-    return { status: 200, body: rows.map((r) => ({ ...r, name: r.name.slice(body.prefix.length + 1) })) };
+  if (list) { // one level, with each subfolder as a single entry that has no id
+    const prefix = body.prefix ? `${body.prefix}/` : '';
+    const rows = await asCaller(claims, `select min(case when rest not like '%/%' then id::text end) as id, split_part(rest, '/', 1) as name, min(created_at) as created_at
+      from (select id, created_at, substr(name, ${prefix.length + 1}) as rest from storage.objects
+        where bucket_id = ${lit(list[1])} and starts_with(name, ${lit(prefix)})) o
+      group by 2 order by 2 limit ${Number(body.limit ?? 100)} offset ${Number(body.offset ?? 0)}`);
+    return { status: 200, body: rows };
   }
   const obj = path.match(/^object\/([^/]+)(?:\/(.+))?$/);
   if (obj && method === 'POST' && obj[2]) {
@@ -309,6 +312,16 @@ async function handleStorage(path: string, method: string, raw: Buffer, body: an
     await asCaller(claims, `insert into storage.objects (bucket_id, name, owner) values (${lit(obj[1])}, ${lit(name)}, auth.uid())`);
     files.set(`${obj[1]}/${name}`, raw);
     return { status: 200, body: { Id: randomUUID(), Key: `${obj[1]}/${name}` } };
+  }
+  if (obj && ['GET', 'PUT'].includes(method) && obj[2]) {
+    const name = decodeURIComponent(obj[2]); const key = `${obj[1]}/${name}`;
+    const rows = await asCaller(claims, method === 'GET'
+      ? `select id from storage.objects where bucket_id = ${lit(obj[1])} and name = ${lit(name)}`
+      : `update storage.objects set name = name where bucket_id = ${lit(obj[1])} and name = ${lit(name)} returning id`);
+    if (!rows.length || !files.has(key)) return { status: 400, body: { error: 'not_found', message: 'Object not found' } };
+    if (method === 'GET') return { status: 200, raw: files.get(key)!, type: 'image/jpeg' };
+    files.set(key, raw);
+    return { status: 200, body: { Id: rows[0].id, Key: key } };
   }
   if (obj && method === 'DELETE') {
     const names: string[] = body.prefixes ?? [];
