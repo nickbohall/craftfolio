@@ -70,7 +70,7 @@ async function initDb() {
     grant all on storage.objects to anon, authenticated, service_role;
     -- Created in the dashboard on the live project, so not in the migrations.
     create policy "photos_upload" on storage.objects for insert to authenticated
-      with check (bucket_id = 'project-photos');
+      with check (bucket_id = 'project-photos' and (storage.foldername(name))[1] = (select auth.uid())::text);
   `);
   const dir = join(ROOT, 'supabase', 'migrations');
   for (const f of readdirSync(dir).filter((n) => n.endsWith('.sql')).sort()) {
@@ -349,7 +349,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
 async function loadFunctions() {
   const env: Record<string, string> = {
     SUPABASE_URL: BASE, SUPABASE_ANON_KEY: ANON_KEY, SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY,
-    ANTHROPIC_API_KEY: 'fake', REVENUECAT_API_KEY: 'fake',
+    ANTHROPIC_API_KEY: 'fake', REVENUECAT_API_KEY: 'fake', REVENUECAT_WEBHOOK_SECRET: 'fake-webhook-secret',
   };
   const out = join(ROOT, 'e2e', '.tmp', String(PORT));
   mkdirSync(out, { recursive: true });
